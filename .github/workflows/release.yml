@@ -43,7 +43,7 @@ jobs:
     strategy:
       matrix:
         include:
-          - os: macos-14
+          - os: macos-15
             target: aarch64-apple-darwin
           - os: macos-15-intel
             target: x86_64-apple-darwin
@@ -120,7 +120,7 @@ jobs:
           - os: windows-11-arm
             target: aarch64-pc-windows-msvc
             manylinux: "off"
-          - os: macos-14
+          - os: macos-15
             target: aarch64-apple-darwin
             manylinux: "off"
           - os: macos-15-intel
