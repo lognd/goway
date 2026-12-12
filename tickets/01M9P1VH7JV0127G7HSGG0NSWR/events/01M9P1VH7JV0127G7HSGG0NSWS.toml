@@ -1,0 +1,11 @@
+kind = "create"
+title = "doctor fails with os error 206: the command line is too long"
+type = "bug"
+category = "todo"
+priority = "high"
+idempotency_key = "helper-setup-2"
+acceptance = ["Given a Windows client, When goway doctor runs, Then no ssh command line exceeds the Windows limit"]
+body = "doctor puts large scripts, base64 encoded, on the ssh command line, over the Windows 32767 character limit."
+at = "2026-12-12T21:16:59Z"
+actor = "lognd"
+rev = 1
