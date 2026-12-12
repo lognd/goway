@@ -6,12 +6,12 @@ category = "todo"
 priority = "high"
 reporter = "lognd"
 created = "2026-12-12T21:17:00Z"
-updated = "2026-12-12T21:17:00Z"
+updated = "2026-12-12T22:56:38Z"
 idempotency_key = "helper-setup-5"
 
 [[acceptance]]
 text = "Given only Linux helpers, When goway run finds no host, Then the error prints the goway run --host command"
-bound = false
+bound = true
 +++
 
 goway run fails with 'linux host, outside the default windows pool' without the command that works.
