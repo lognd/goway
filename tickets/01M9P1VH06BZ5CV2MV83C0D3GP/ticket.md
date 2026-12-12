@@ -6,7 +6,7 @@ category = "todo"
 priority = "high"
 reporter = "lognd"
 created = "2026-12-12T21:16:59Z"
-updated = "2026-12-12T22:56:27Z"
+updated = "2026-12-12T22:56:29Z"
 idempotency_key = "helper-setup-1"
 
 [[acceptance]]
