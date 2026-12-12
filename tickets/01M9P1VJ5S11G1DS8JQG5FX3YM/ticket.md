@@ -6,12 +6,12 @@ category = "todo"
 priority = "high"
 reporter = "lognd"
 created = "2026-12-12T21:17:00Z"
-updated = "2026-12-12T21:17:00Z"
+updated = "2026-12-12T22:56:40Z"
 idempotency_key = "helper-setup-6"
 
 [[acceptance]]
 text = "Given an old recorded peak, When the estimate is made, Then it is ignored and the message names the source of each figure"
-bound = false
+bound = true
 +++
 
 Disk estimates changed between runs (22.5 GiB then 16.5 GiB) and recorded peaks kept holding a repository back.
