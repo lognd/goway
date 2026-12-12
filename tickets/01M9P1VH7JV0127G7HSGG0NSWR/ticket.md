@@ -2,11 +2,12 @@
 id = "01M9P1VH7JV0127G7HSGG0NSWR"
 title = "doctor fails with os error 206: the command line is too long"
 type = "bug"
-category = "todo"
+category = "done"
+outcome = "done"
 priority = "high"
 reporter = "lognd"
 created = "2026-12-12T21:16:59Z"
-updated = "2026-12-12T22:56:31Z"
+updated = "2026-12-12T22:56:50Z"
 idempotency_key = "helper-setup-2"
 
 [[acceptance]]
