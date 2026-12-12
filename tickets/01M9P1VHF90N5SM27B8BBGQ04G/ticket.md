@@ -2,11 +2,12 @@
 id = "01M9P1VHF90N5SM27B8BBGQ04G"
 title = "doctor diagnoses a Windows side for a plain Linux helper"
 type = "bug"
-category = "todo"
+category = "done"
+outcome = "done"
 priority = "high"
 reporter = "lognd"
 created = "2026-12-12T21:17:00Z"
-updated = "2026-12-12T22:56:33Z"
+updated = "2026-12-12T22:56:50Z"
 idempotency_key = "helper-setup-3"
 
 [[acceptance]]
