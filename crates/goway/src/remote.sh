@@ -2461,7 +2461,7 @@ PEAK_DAYS=14
 
 # fresh FILE: whether the peak record FILE exists and is not stale.
 fresh() {
-  [ -n "$(find "$1" -mtime -$PEAK_DAYS 2>/dev/null)" ]
+  [ -n "$(find "$1" -mtime -$PEAK_DAYS 2>/dev/null || true)" ]
 }
 
 # footprint_of ROOT REPO_ID: the recorded peak, 0 when none or stale.
