@@ -52,6 +52,16 @@ const ALLOW: &[Allow] = &[
         why: "creates a new private key once and never overwrites one; undo would destroy the only copy, so it is not journaled",
     },
     Allow {
+        file: "crates/goway-circle/src/passphrase.rs",
+        labels: &["fs", "ssh-keygen"],
+        why: "writes a throwaway askpass script and re-encrypts a key with ssh-keygen in a private temp dir; changes no machine state",
+    },
+    Allow {
+        file: "crates/goway/src/circle_admin.rs",
+        labels: &["ssh-keygen"],
+        why: "makes a new admin key once and never overwrites one; undo would destroy the only copy, so it is not journaled",
+    },
+    Allow {
         file: "crates/goway-circle/src/sshcert.rs",
         labels: &["fs", "ssh-keygen"],
         why: "mints a certificate with ssh-keygen over files in a private temp dir that is deleted at once; changes no machine state",
@@ -174,6 +184,11 @@ const ALLOW: &[Allow] = &[
             "ssh-keygen",
         ],
         why: "fix and undo command text: fixes run only through SshFixRunner/HostRunner, which record a RunFix action first (pinned tools and rustup targets run as journaled resources); the rest is advice text; the file call removes the fix journal after its replay; ssh-keygen is a read-only `-Y` capability probe and advice text",
+    },
+    Allow {
+        file: "crates/goway/src/error.rs",
+        labels: &["add-windowscapability"],
+        why: "advice text telling a person how to install the OpenSSH client; nothing runs here",
     },
     Allow {
         file: "crates/goway/src/doctor/logout.rs",

@@ -485,6 +485,9 @@ pub struct CircleAdminChangeArgs {
 pub struct CircleCosignArgs {
     /// The proposal file written by `admin add|remove --out`.
     pub file: std::path::PathBuf,
+    /// Sign without asking (the proposal is still printed first); required without a terminal.
+    #[arg(long, short = 'y')]
+    pub yes: bool,
     /// Which circle.
     #[arg(long)]
     pub circle: Option<String>,
@@ -637,7 +640,7 @@ pub struct CircleAdmitArgs {
 /// Arguments of `goway circle join`.
 #[derive(Debug, Args)]
 pub struct CircleJoinArgs {
-    /// The pasted welcome.
+    /// The pasted welcome, or `-` to read it from stdin (keeps a big welcome off the command line).
     pub welcome: String,
     /// The admin fingerprint the admin shows; joins without asking when it is in the welcome.
     #[arg(long)]
@@ -659,7 +662,7 @@ pub struct CirclePairHostArgs {
     /// Which circle to admit into.
     #[arg(long)]
     pub circle: Option<String>,
-    /// LAN address to show the new machine (default: --bind when it is a specific address).
+    /// LAN address to show the new machine (default: --bind when specific, else detected for --qr).
     #[arg(long)]
     pub advertise: Option<String>,
     /// Also print the pair-host address as a QR code (ASCII).

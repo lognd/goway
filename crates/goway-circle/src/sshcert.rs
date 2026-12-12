@@ -17,7 +17,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use tracing::{debug, info, warn};
 
-use crate::cert::{CERT_TTL_DAYS, issue_cert, principal};
+use crate::cert::{CERT_TTL_DAYS, CERT_TTL_SECS, issue_cert, principal};
 use crate::crypto::valid_public_key;
 use crate::error::{CertError, CryptoError, SshCertError};
 use crate::pairing::valid_name;
@@ -29,6 +29,12 @@ const CERT_KIND: &str = "ssh-ed25519-cert-v01@openssh.com";
 const BACKDATE: &str = "-5m";
 /// `authorized_keys` options on a cert-authority line: no forwarding of any kind.
 const LINE_OPTIONS: &str = "no-agent-forwarding,no-port-forwarding,no-X11-forwarding";
+/// `ssh-keygen -O` options stamped on every minted cert (the documented forwarding bans).
+const CERT_OPTIONS: [&str; 3] = [
+    "no-agent-forwarding",
+    "no-port-forwarding",
+    "no-x11-forwarding",
+];
 /// Prefix of the trailing comment that marks goway's lines in `authorized_keys`.
 const MARKER_PREFIX: &str = "goway-circle:";
 
@@ -144,7 +150,11 @@ fn ed25519_blob(raw: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(51);
     out.extend_from_slice(&11u32.to_be_bytes());
     out.extend_from_slice(b"ssh-ed25519");
-    out.extend_from_slice(&(raw.len() as u32).to_be_bytes());
+    out.extend_from_slice(
+        &u32::try_from(raw.len())
+            .expect("a key blob is far below 4 GiB")
+            .to_be_bytes(),
+    );
     out.extend_from_slice(raw);
     out
 }
@@ -265,8 +275,12 @@ pub fn mint_lead_cert(
     if agent {
         cmd.arg("-U");
     }
+    cmd.args(["-I", &key_id, "-n", &principals]);
+    for option in CERT_OPTIONS {
+        cmd.args(["-O", option]);
+    }
     let out = cmd
-        .args(["-I", &key_id, "-n", &principals, "-V"])
+        .arg("-V")
         .arg(format!("{BACKDATE}:+{CERT_TTL_DAYS}d"))
         .arg(&pub_file)
         .stdin(Stdio::null())
@@ -284,25 +298,83 @@ pub fn mint_lead_cert(
     Ok(text)
 }
 
-/// The marker (trailing comment) of goway's lines for `state`: `goway-circle:<circle>:e<epoch>`.
+/// First characters of the genesis id used in markers to tell same-named circles apart.
+fn short_genesis(state: &State) -> &str {
+    &state.genesis[..state.genesis.len().min(8)]
+}
+
+/// The marker (trailing comment) of goway's lines for `state`:
+/// `goway-circle:<genesis-id>:<circle>:e<epoch>`.
 pub fn line_marker(state: &State) -> String {
-    format!("{MARKER_PREFIX}{}:e{}", state.circle, state.epoch)
+    format!(
+        "{MARKER_PREFIX}{}:{}:e{}",
+        short_genesis(state),
+        state.circle,
+        state.epoch
+    )
+}
+
+/// True when `marker` belongs to `state`'s circle, in the current or the old (no id) form.
+fn marker_is_mine(marker: &str, state: &State) -> bool {
+    let Some(rest) = marker.strip_prefix(MARKER_PREFIX) else {
+        return false;
+    };
+    let parts: Vec<&str> = rest.split(':').collect();
+    match parts.as_slice() {
+        [id, _name, epoch] => *id == short_genesis(state) && epoch.starts_with('e'),
+        // Old form `<circle>:e<epoch>`: only a circle with no recorded id can be told by name.
+        [name, epoch] => *name == state.circle && epoch.starts_with('e'),
+        _ => false,
+    }
+}
+
+/// `YYYYMMDDHHMMZ` (UTC, the `expiry-time` form sshd reads) for Unix time `secs`.
+pub fn expiry_stamp(secs: u64) -> String {
+    let days = i64::try_from(secs / 86_400).unwrap_or(i64::MAX / 2);
+    let rem = secs % 86_400;
+    // Civil-from-days (Howard Hinnant), proleptic Gregorian.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}{month:02}{day:02}{:02}{:02}Z",
+        rem / 3_600,
+        rem % 3_600 / 60
+    )
+}
+
+/// The `cert-authority` lines for `state` under `policy`, expiring relative to the system clock.
+pub fn authority_lines(state: &State, policy: &Policy) -> Vec<String> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    authority_lines_at(state, policy, now)
 }
 
 /// The `cert-authority` lines a helper needs for `state` under `policy`: one per admin key.
-pub fn authority_lines(state: &State, policy: &Policy) -> Vec<String> {
+///
+/// Each line expires at `now + 2 * CERT_TTL_SECS` (UTC), so a helper that is never refreshed
+/// fails closed and must re-run `access`.
+pub fn authority_lines_at(state: &State, policy: &Policy, now: u64) -> Vec<String> {
     let principals = policy.principals(state);
     if principals.is_empty() {
         return Vec::new();
     }
     let marker = line_marker(state);
+    let expiry = expiry_stamp(now.saturating_add(2 * CERT_TTL_SECS));
     state
         .admins
         .iter()
         .filter(|admin| valid_public_key(admin))
         .map(|admin| {
             format!(
-                "cert-authority,principals=\"{}\",{LINE_OPTIONS} {admin} {marker}",
+                "cert-authority,principals=\"{}\",expiry-time=\"{expiry}\",{LINE_OPTIONS} {admin} {marker}",
                 principals.join(",")
             )
         })
@@ -311,18 +383,17 @@ pub fn authority_lines(state: &State, policy: &Policy) -> Vec<String> {
 
 /// `existing` with this circle's old goway lines replaced by `lines`; other lines are kept.
 pub fn merge_authorized_keys(existing: &str, state: &State, lines: &[String]) -> String {
-    let mine = format!("{MARKER_PREFIX}{}:", state.circle);
     let mut out: String = existing
         .split_inclusive('\n')
-        .filter(|l| {
-            let stale = l
+        .filter(|line| {
+            let drop_it = line
                 .split_whitespace()
                 .last()
-                .is_some_and(|last| last.starts_with(&mine));
-            if stale {
+                .is_some_and(|last| marker_is_mine(last, state));
+            if drop_it {
                 debug!("dropping a stale circle line");
             }
-            !stale
+            !drop_it
         })
         .collect();
     if !out.is_empty() && !out.ends_with('\n') {
@@ -370,7 +441,7 @@ mod tests {
     use crate::state::{Member, Role};
 
     struct Rig {
-        _dir: tempfile::TempDir,
+        dir_guard: tempfile::TempDir,
         admin: crate::keys::KeyPair,
         lead: crate::keys::KeyPair,
         other: crate::keys::KeyPair,
@@ -383,6 +454,7 @@ mod tests {
         let (admin, lead, other) = (mk("admin"), mk("lead"), mk("other"));
         let mut state = State {
             circle: "home".to_owned(),
+            genesis: "abcdef0123456789".to_owned(),
             ..State::default()
         };
         state.admins.insert(admin.public.clone());
@@ -401,7 +473,7 @@ mod tests {
             .members
             .insert(other.public.clone(), member("box", Role::Helper));
         Rig {
-            _dir: dir,
+            dir_guard: dir,
             admin,
             lead,
             other,
@@ -427,6 +499,32 @@ mod tests {
         assert_eq!(accepts(&r.state, &Policy::Open, &cert, NOW_REAL()), Ok(()));
     }
 
+    /// A fixed clock for the line tests: 2025-11-07 12:00:00 UTC.
+    const T0: u64 = 1_762_516_800;
+
+    // frob:tests crates/goway-circle/src/sshcert.rs::expiry_stamp
+    #[test]
+    fn expiry_stamps_are_utc_minutes() {
+        assert_eq!(expiry_stamp(0), "197001010000Z");
+        assert_eq!(expiry_stamp(T0), "202511071200Z");
+        assert_eq!(expiry_stamp(951_782_400 + 86_399), "200002292359Z");
+        assert_eq!(expiry_stamp(951_782_400 + 86_400), "200003010000Z");
+    }
+
+    // frob:tests crates/goway-circle/src/sshcert.rs::authority_lines_at
+    #[test]
+    fn every_line_expires_at_twice_the_cert_ttl() {
+        let r = rig();
+        let lines = authority_lines_at(&r.state, &Policy::Open, T0);
+        assert!(!lines.is_empty());
+        // T0 + 28 days = 2025-12-05 12:00 UTC.
+        assert!(
+            lines
+                .iter()
+                .all(|l| l.contains(",expiry-time=\"202512051200Z\","))
+        );
+    }
+
     #[allow(non_snake_case)]
     fn NOW_REAL() -> u64 {
         std::time::SystemTime::now()
@@ -439,8 +537,8 @@ mod tests {
     #[test]
     fn a_new_lead_needs_no_helper_edit() {
         let mut r = rig();
-        let before = authority_lines(&r.state, &Policy::Open);
-        let newcomer = ensure_keypair(&r._dir.path().join("new"), &|_| {})
+        let before = authority_lines_at(&r.state, &Policy::Open, T0);
+        let newcomer = ensure_keypair(&r.dir_guard.path().join("new"), &|_| {})
             .unwrap()
             .0;
         r.state.members.insert(
@@ -459,7 +557,7 @@ mod tests {
         )
         .unwrap();
         let cert = parse_cert(&text).unwrap();
-        assert_eq!(authority_lines(&r.state, &Policy::Open), before);
+        assert_eq!(authority_lines_at(&r.state, &Policy::Open, T0), before);
         assert_eq!(accepts(&r.state, &Policy::Open, &cert, NOW_REAL()), Ok(()));
     }
 
@@ -473,9 +571,9 @@ mod tests {
             accepts(&r.state, &Policy::Open, &cert, NOW_REAL()),
             Err(Rejection::Principal)
         );
-        assert_ne!(authority_lines(&r.state, &Policy::Open), {
+        assert_ne!(authority_lines_at(&r.state, &Policy::Open, T0), {
             r.state.epoch = 0;
-            authority_lines(&r.state, &Policy::Open)
+            authority_lines_at(&r.state, &Policy::Open, T0)
         });
     }
 
@@ -510,7 +608,7 @@ mod tests {
             .arg(&r.other.private)
             .args(["-I", "x", "-n", "goway-lead:home:e0", "-V", "-5m:+14d"])
             .arg({
-                let p = r._dir.path().join("subj.pub");
+                let p = r.dir_guard.path().join("subj.pub");
                 std::fs::write(&p, format!("{}\n", r.lead.public)).unwrap();
                 p
             })
@@ -518,13 +616,38 @@ mod tests {
             .unwrap();
         assert!(text.status.success());
         let cert =
-            parse_cert(&std::fs::read_to_string(r._dir.path().join("subj-cert.pub")).unwrap())
+            parse_cert(&std::fs::read_to_string(r.dir_guard.path().join("subj-cert.pub")).unwrap())
                 .unwrap();
         assert_eq!(cert.signer, r.other.public);
         assert_eq!(
             accepts(&r.state, &Policy::Open, &cert, NOW_REAL()),
             Err(Rejection::Signer)
         );
+    }
+
+    // frob:tests crates/goway-circle/src/sshcert.rs::mint_lead_cert
+    #[test]
+    fn minted_certs_carry_the_forwarding_bans() {
+        let r = rig();
+        let text =
+            mint_lead_cert(&r.state, &r.admin.public, &r.admin.private, &r.lead.public).unwrap();
+        let file = r.dir_guard.path().join("minted-cert.pub");
+        std::fs::write(&file, text).unwrap();
+        let out = Command::new("ssh-keygen")
+            .arg("-L")
+            .arg("-f")
+            .arg(&file)
+            .output()
+            .unwrap();
+        let shown = String::from_utf8_lossy(&out.stdout);
+        for banned in [
+            "permit-agent-forwarding",
+            "permit-port-forwarding",
+            "permit-X11-forwarding",
+        ] {
+            assert!(!shown.contains(banned), "{banned} still granted: {shown}");
+        }
+        assert!(shown.contains("permit-pty"), "pty dropped: {shown}");
     }
 
     // frob:tests crates/goway-circle/src/sshcert.rs::mint_lead_cert
@@ -559,7 +682,7 @@ mod tests {
             accepts(&r.state, &only("bob"), &cert, NOW_REAL()),
             Err(Rejection::Principal)
         );
-        assert!(authority_lines(&r.state, &Policy::Listed(BTreeSet::new())).is_empty());
+        assert!(authority_lines_at(&r.state, &Policy::Listed(BTreeSet::new()), T0).is_empty());
     }
 
     // frob:tests crates/goway-circle/src/sshcert.rs::Policy
@@ -571,7 +694,7 @@ mod tests {
     }
 
     fn put(out: &mut Vec<u8>, bytes: &[u8]) {
-        out.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
+        out.extend_from_slice(&(u32::try_from(bytes.len()).unwrap()).to_be_bytes());
         out.extend_from_slice(bytes);
     }
 
@@ -612,7 +735,7 @@ mod tests {
         r.state
             .admins
             .insert("ssh-ed25519 AAAA\nssh-rsa EVIL".to_owned());
-        let lines = authority_lines(&r.state, &Policy::Open);
+        let lines = authority_lines_at(&r.state, &Policy::Open, T0);
         assert!(
             lines
                 .iter()
@@ -632,15 +755,15 @@ mod tests {
     #[test]
     fn lines_are_restricted_and_replace_the_old_epoch() {
         let mut r = rig();
-        let lines = authority_lines(&r.state, &Policy::Open);
+        let lines = authority_lines_at(&r.state, &Policy::Open, T0);
         assert_eq!(lines.len(), 1);
         assert!(lines[0].starts_with(
-            "cert-authority,principals=\"goway-lead:home:e0\",no-agent-forwarding,no-port-forwarding,no-X11-forwarding ssh-ed25519 "
+            "cert-authority,principals=\"goway-lead:home:e0\",expiry-time=\"202512051200Z\",no-agent-forwarding,no-port-forwarding,no-X11-forwarding ssh-ed25519 "
         ));
-        assert!(lines[0].ends_with(" goway-circle:home:e0"));
+        assert!(lines[0].ends_with(" goway-circle:abcdef01:home:e0"));
         let file = merge_authorized_keys("ssh-ed25519 KEEP me@x\n", &r.state, &lines);
         r.state.epoch = 1;
-        let next = authority_lines(&r.state, &Policy::Open);
+        let next = authority_lines_at(&r.state, &Policy::Open, T0);
         let file = merge_authorized_keys(&file, &r.state, &next);
         assert!(file.contains("ssh-ed25519 KEEP me@x\n"));
         assert!(file.contains("goway-lead:home:e1"));
@@ -666,5 +789,23 @@ mod tests {
             Err(SshCertError::PinMismatch { .. })
         ));
         assert!(pin_line("goway-box", "", &fp).is_err());
+    }
+
+    // frob:tests crates/goway-circle/src/sshcert.rs::merge_authorized_keys
+    #[test]
+    fn same_name_circles_do_not_clobber_and_old_markers_are_replaced() {
+        let r = rig();
+        let mut other = r.state.clone();
+        other.genesis = "99999999ffff".to_owned();
+        let theirs = authority_lines_at(&other, &Policy::Open, T0);
+        let file = merge_authorized_keys("", &other, &theirs);
+        let mine = authority_lines_at(&r.state, &Policy::Open, T0);
+        let both = merge_authorized_keys(&file, &r.state, &mine);
+        assert_eq!(both.lines().count(), 2);
+        assert!(both.contains(":99999999:home:e0") && both.contains(":abcdef01:home:e0"));
+        let old = "cert-authority ssh-ed25519 AAAA goway-circle:home:e0\nssh-ed25519 KEEP k\n";
+        let merged = merge_authorized_keys(old, &r.state, &mine);
+        assert!(!merged.contains(" goway-circle:home:e0"));
+        assert!(merged.contains("KEEP"));
     }
 }

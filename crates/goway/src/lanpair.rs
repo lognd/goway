@@ -22,7 +22,9 @@ use crate::paths::Paths;
 use crate::render::{self, Renderer};
 use crate::state::State;
 
-/// How long one connected session may stall on a read or write (people are comparing codes).
+/// How long a connected peer may stall before it has proved the code (a silent peer must not hold the listener).
+const PRE_PROOF_IO_TIMEOUT: Duration = Duration::from_secs(15);
+/// How long one session may stall once the peer proved the code (people are comparing codes).
 const SESSION_IO_TIMEOUT: Duration = Duration::from_secs(180);
 /// How long the new machine waits to connect.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -38,6 +40,7 @@ pub struct PairedPeer {
     pub address: IpAddr,
 }
 
+#[allow(clippy::needless_pass_by_value)] // used as a `map_err` callback, which hands the error over by value
 fn lan_error(e: LanError) -> Error {
     Error::Usage(e.to_string())
 }
@@ -52,10 +55,10 @@ pub fn bind_listener(bind: &str, port: u16) -> Result<TcpListener> {
     Ok(listener)
 }
 
-fn timed(stream: &TcpStream) -> std::io::Result<()> {
+fn timed(stream: &TcpStream, limit: Duration) -> std::io::Result<()> {
     stream.set_nonblocking(false)?;
-    stream.set_read_timeout(Some(SESSION_IO_TIMEOUT))?;
-    stream.set_write_timeout(Some(SESSION_IO_TIMEOUT))
+    stream.set_read_timeout(Some(limit))?;
+    stream.set_write_timeout(Some(limit))
 }
 
 /// Serve the one pairing on `listener` for at most `ttl` seconds, authenticated by `code`;
@@ -123,7 +126,8 @@ fn session(
     circle: Option<&str>,
     confirm: &mut dyn FnMut(&Card) -> bool,
 ) -> std::result::Result<Card, LanError> {
-    timed(&stream)?;
+    timed(&stream, PRE_PROOF_IO_TIMEOUT)?;
+    let relax = stream.try_clone()?;
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut writer = stream;
     let out = run_host(
@@ -131,7 +135,13 @@ fn session(
         &mut writer,
         code,
         &[ident.to_owned()],
-        confirm,
+        &mut |card| {
+            // The guest proved the code: allow the admin's person time to compare and approve.
+            if let Err(e) = timed(&relax, SESSION_IO_TIMEOUT) {
+                tracing::warn!(error = %e, "lan pairing: could not extend the session timeout");
+            }
+            confirm(card)
+        },
         &mut |card| {
             let args = CircleAdmitArgs {
                 card: card.encode(),
@@ -172,7 +182,7 @@ pub fn pair_join(
         .ok_or_else(|| Error::Usage(format!("`{}` is not an address:port", args.address)))?;
     let stream = TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT)
         .map_err(|e| Error::Usage(format!("cannot reach {addr}: {e}")))?;
-    timed(&stream).map_err(|e| Error::Usage(e.to_string()))?;
+    timed(&stream, SESSION_IO_TIMEOUT).map_err(|e| Error::Usage(e.to_string()))?;
     let mut reader = BufReader::new(
         stream
             .try_clone()
@@ -199,12 +209,11 @@ pub fn pair_join(
 /// Ask the admin's person to approve admitting `card`; false when they decline or cannot answer.
 fn approve(renderer: Renderer, card: &Card) -> bool {
     renderer.line(format!("  `{}` asks for {}", card.name, card.roles));
-    match render::ask("admit this machine? [y/N]: ") {
-        Some(line) => matches!(line.trim().to_ascii_lowercase().as_str(), "y" | "yes"),
-        None => {
-            renderer.warn("cannot ask here; run this in a terminal");
-            false
-        }
+    if let Some(line) = render::ask("admit this machine? [y/N]: ") {
+        matches!(line.trim().to_ascii_lowercase().as_str(), "y" | "yes")
+    } else {
+        renderer.warn("cannot ask here; run this in a terminal");
+        false
     }
 }
 
@@ -228,11 +237,41 @@ fn advertised(args: &CirclePairHostArgs, port: u16) -> Option<String> {
             _ => return None,
         },
     };
-    Some(if host.contains(':') && !host.starts_with('[') {
+    Some(join_host_port(&host, port))
+}
+
+/// Ask the OS which local address routes outward (UDP connect sends no packets).
+fn probe_lan_ip() -> std::io::Result<IpAddr> {
+    let sock = std::net::UdpSocket::bind("0.0.0.0:0")?;
+    sock.connect("192.0.2.1:9")?;
+    Ok(sock.local_addr()?.ip())
+}
+
+/// Detect the LAN address through `probe`, rejecting loopback and unspecified results.
+fn detect_lan_ip(probe: impl FnOnce() -> std::io::Result<IpAddr>) -> Option<IpAddr> {
+    match probe() {
+        Ok(ip) if !ip.is_loopback() && !ip.is_unspecified() => {
+            tracing::info!(%ip, "detected LAN address");
+            Some(ip)
+        }
+        Ok(ip) => {
+            tracing::warn!(%ip, "ignoring unusable detected address");
+            None
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "LAN address detection failed");
+            None
+        }
+    }
+}
+
+/// Format `host` and `port` as a dialable `host:port`, bracketing bare IPv6.
+fn join_host_port(host: &str, port: u16) -> String {
+    if host.contains(':') && !host.starts_with('[') {
         format!("[{host}]:{port}")
     } else {
         format!("{host}:{port}")
-    })
+    }
 }
 
 /// Render `text` as an ASCII QR code ('#' dark, ' ' light) with a quiet zone.
@@ -250,10 +289,15 @@ pub fn qr_ascii(text: &str) -> Result<String> {
 
 /// Print `text` as a QR code, one renderer line per row so the rows stay aligned.
 pub fn print_qr(renderer: Renderer, text: &str) -> Result<()> {
-    for row in qr_ascii(text)?.lines() {
+    for row in qr_rows(text)? {
         renderer.line(row);
     }
     Ok(())
+}
+
+/// The rows `print_qr` emits for `text`: the ASCII QR code split into lines.
+fn qr_rows(text: &str) -> Result<Vec<String>> {
+    Ok(qr_ascii(text)?.lines().map(str::to_owned).collect())
 }
 
 /// `goway circle pair-host`.
@@ -263,7 +307,14 @@ pub fn pair_host_cli(paths: &Paths, renderer: Renderer, args: &CirclePairHostArg
         .local_addr()
         .map_err(|e| Error::Usage(e.to_string()))?;
     renderer.headline(format!("waiting {} min for a new machine", args.wait));
-    match advertised(args, local.port()) {
+    let addr = advertised(args, local.port()).or_else(|| {
+        if args.qr {
+            detect_lan_ip(probe_lan_ip).map(|ip| join_host_port(&ip.to_string(), local.port()))
+        } else {
+            None
+        }
+    });
+    match addr {
         Some(addr) => {
             renderer.next(format!(
                 "on the new machine run `goway circle pair-join {addr}`"
@@ -274,7 +325,7 @@ pub fn pair_host_cli(paths: &Paths, renderer: Renderer, args: &CirclePairHostArg
         }
         None if args.qr => {
             return Err(Error::Usage(
-                "--qr needs --advertise ADDRESS or a specific --bind address".to_owned(),
+                "--qr could not detect the LAN address; pass --advertise ADDRESS".to_owned(),
             ));
         }
         None => renderer.next(format!(
@@ -344,8 +395,38 @@ mod tests {
     }
 
     #[test]
+    fn print_qr_rows_are_aligned_ascii_and_print_succeeds() {
+        let text = "192.168.1.20:41234";
+        let rows = qr_rows(text).unwrap();
+        assert!(rows.len() >= 21);
+        assert!(rows.iter().all(|r| r.is_ascii()));
+        let width = rows[0].len();
+        assert!(rows.iter().all(|r| r.len() == width));
+        assert!(rows.iter().any(|r| r.contains('#')));
+        assert!(print_qr(Renderer::new(ColorWhen::Never), text).is_ok());
+    }
+
+    #[test]
+    fn print_qr_rejects_text_too_long_for_a_qr_code() {
+        let err = print_qr(Renderer::new(ColorWhen::Never), &"x".repeat(5000)).unwrap_err();
+        assert!(matches!(err, Error::Usage(_)));
+    }
+
+    #[test]
     fn qr_ascii_encodes_a_full_card_length_text() {
         assert!(qr_ascii(&"gwc1.".repeat(40)).is_ok());
+    }
+
+    // frob:tests crates/goway/src/lanpair.rs::detect_lan_ip
+    #[test]
+    fn detect_lan_ip_accepts_lan_and_rejects_loopback_or_failure() {
+        let lan: IpAddr = "192.168.1.7".parse().unwrap();
+        assert_eq!(detect_lan_ip(|| Ok(lan)), Some(lan));
+        assert_eq!(detect_lan_ip(|| Ok("127.0.0.1".parse().unwrap())), None);
+        assert_eq!(detect_lan_ip(|| Ok("0.0.0.0".parse().unwrap())), None);
+        let err = std::io::Error::other("no route");
+        assert_eq!(detect_lan_ip(|| Err(err)), None);
+        assert_eq!(join_host_port(&lan.to_string(), 5), "192.168.1.7:5");
     }
 
     #[test]

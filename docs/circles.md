@@ -107,14 +107,23 @@ State is computed by deterministic replay (the `fold` function of the model):
 - Each operation is validated against the state at its own point of replay.
   An invalid or unauthorized operation is ignored, not an error, so a bad
   operation cannot block the circle.
+- Removal dominates backdating. A valid `revoke` or `remove_admin` is judged
+  against the state of its own causal past (its ancestors). Every op signed by
+  the removed key that is not an ancestor of that removal is ignored, so a
+  stolen admin key cannot choose old parents to act "before" its revocation.
+  Two admins that remove each other concurrently are both removed (fail
+  closed): a stolen key can then brick the circle, which must be re-founded,
+  but it can never take it over or undo the honest revoke.
 - A revoked node key is tombstoned forever. A later `admit` of that key is
   ignored (remove wins). Re-joining takes a new key.
 - Merging two rosters is set union followed by replay. Operations
   authenticate themselves, so they may arrive over ssh, a pasted string or a
   USB stick; the transport is not trusted.
-- Anti-rollback: each node stores the heads it has seen per admin and refuses
-  a roster that lacks any of them. An explicit `--accept-reset` is the only
-  way past it.
+- Anti-rollback: each node stores one global set of heads it has seen and refuses
+  a roster that lacks any of them or any stored operation (head ids alone
+  are not enough, an ancestor such as a revoke could be omitted). There is no
+  `--accept-reset` flag; a corrupt `heads.json` is recovered by hand
+  (delete the file in the circle directory).
 - Size caps: at most 4096 operations and 64 KiB per operation. Parsing is
   strict (unknown fields rejected), as with helper answers today.
 
@@ -127,18 +136,22 @@ An admin signs a certificate for a lead's node key:
 
 A helper has, once, one line per admin in `authorized_keys`:
 
-    cert-authority,principals="goway-lead:<circle>:e<epoch>",no-agent-forwarding,no-port-forwarding,no-X11-forwarding ssh-ed25519 <admin pub> goway:<id>
+    cert-authority,principals="goway-lead:<circle>:e<epoch>",expiry-time="<now+28d, YYYYMMDDHHMMZ>",no-agent-forwarding,no-port-forwarding,no-X11-forwarding ssh-ed25519 <admin pub> goway:<id>
 
 - A new lead works on every helper at once, with no helper edit.
 - No root is needed; `cert-authority` works in a user's `authorized_keys`.
   The line is tagged `goway:<id>` and managed through `goway-journal`, so
   uninstall removes it. Windows uses `administrators_authorized_keys` through
   the existing elevated `goway-setup` path.
-- **Epoch**: bumping the epoch (on `revoke`, `remove_admin`) invalidates every
+- **Epoch**: bumping the epoch (on `revoke`, `remove_admin`, and `roles` removing the `lead` role) invalidates every
   outstanding certificate; admins reissue to the remaining leads. A helper
-  learns the new epoch the next time any trusted member contacts it. The
-  revocation window for an offline helper is therefore at most the
-  certificate TTL (default 14 days).
+  learns the new epoch when `access` is next run on it (or `revoke --now`
+  pushes it). Every `cert-authority` line carries an
+  `expiry-time` of twice the certificate TTL (default 28 days) from the moment
+  `access` wrote it, so a helper that is never refreshed fails closed: its
+  lines lapse and it accepts no lead until `access` renews them. The
+  revocation window for an unreached helper is therefore bounded by that
+  expiry, not by the certificate TTL alone.
 - **Backdating** `-V -5m`: WSL2 clocks drift after suspend. `goway doctor`
   reports skew against the helper.
 - **Renewal**: a lead asks for a new certificate when half the TTL has
@@ -160,14 +173,19 @@ Implemented (phase 3, `goway-circle/src/sshcert.rs`, `goway/src/access.rs`):
   circle and epoch stay bound in both.
 - `goway circle access [--lead NAME].. [--open] [--file F] [--windows-admin]`
   writes the helper's `cert-authority` lines (tagged
-  `goway-circle:<circle>:e<epoch>`). Lines of older epochs are replaced, so
+  `goway-circle:<id8>:<name>:e<epoch>`, where `id8` is the first 8 characters
+  of the genesis id so same-named circles do not collide; the old
+  `goway-circle:<name>:e<epoch>` form is still matched on removal). Lines of older epochs are replaced, so
   after a revoke every helper must rerun `access` to refuse old certificates;
   a new lead needs no helper edit. `--windows-admin` targets
   `%ProgramData%\ssh\administrators_authorized_keys`. The policy is kept in
   `access-<id>.policy` in the circle directory.
 - `goway circle pin NAME [--address A] [--port P]` scans the host key and
   writes it to `known_hosts` as `goway-<name>` only if its fingerprint equals
-  the roster's `host_fp`; a mismatch is refused.
+  the roster's `host_fp`; a mismatch is refused, and so is a name that a manual
+  `[[host]]` already uses (both share the `goway-<name>` key alias).
+  Certificates are minted with `-O no-agent-forwarding -O no-port-forwarding
+  -O no-x11-forwarding`, matching the restrictions on the `cert-authority` line.
 - Roster helpers (other members) are merged into the host config as hosts
   labelled `circle`; a manual `[[host]]` of the same name wins.
 
@@ -184,13 +202,20 @@ minute certificate backdate.
   or more admins the op needs 2 distinct admin signers: pass
   `--cosigner OTHER [--out FILE]` to write a half-signed proposal, then the
   other admin runs `goway circle admin cosign FILE` to finish and append it.
+  `cosign` first prints what it approves (promote or demote, the member's
+  name and key fingerprint, the proposer's fingerprint) and asks `y/N`; pass
+  `--yes` to skip the question, which is required when stdin is not a
+  terminal.
   Without a cosigner the command is refused. Removing an admin bumps the
   roster epoch.
 - `goway circle renew [--force]` reissues the node certificate when it is
   missing or past half of its 14 day TTL; `--force` reissues regardless.
 - `goway circle policy open` accepts every circle member;
   `goway circle policy listed --lead NAME ...` accepts only the named leads
-  (at least one known lead; `open` takes none). `--file` overrides the
+  (at least one known lead; `open` takes none). A lead in the saved
+  `listed` policy that is later revoked is dropped with a warning by
+  `goway circle access`, which still writes the new-epoch lines; only
+  names passed explicitly with `--lead` error. `--file` overrides the
   `authorized_keys` target and `--windows-admin` targets the Windows
   administrators file.
 
@@ -206,7 +231,7 @@ human to confirm at both ends.
    asks to confirm, appends an `admit` operation and prints a **welcome**:
    `gww1.` plus base32 of `{circle name, genesis id, every operation of the
    roster}` (the first certificate joins it in phase 3).
-3. New machine: `goway circle join <welcome>` verifies the genesis hash it is
+3. New machine: `goway circle join <welcome>` (`-` reads the welcome from stdin) verifies the genesis hash it is
    shown against the admin's fingerprint (printed by step 2, compared by
    eye), stores the circle and, on first contact, pulls the full roster.
    `goway-setup install --host --join <welcome> --join-fingerprint <fp>` does
@@ -245,8 +270,8 @@ requires the admin that paired with it to be an admin of the circle in the
 welcome, then verifies the genesis as in `join`.
 
 The listener is open only during pairing: it expires (`--wait`, default 5,
-at most 30 minutes), is single use (it closes after the first session that
-reaches the comparison), enforces a one second gap between connections,
+at most 30 minutes), closes after the first completed pairing (a wrong code or a
+declined session counts as a strike, so one bad guess cannot lock the admin out), gives a silent peer 15 seconds before the code is proved (180 seconds after), enforces a one second gap between connections,
 and closes after five failed sessions. It reads one JSON line per message
 with fixed size caps and unknown fields refused. mDNS announcements never
 carry circle identity: nothing is announced, the admin prints its port and
@@ -255,8 +280,10 @@ the person gives the new machine the admin's LAN address.
 On success the admin remembers the new machine's address, and
 `pair-join --peer NAME` remembers the admin's, as peer address hints (4.5).
 `pair-host --qr` prints the address the new machine should dial as an ASCII QR
-code, using `--advertise ADDRESS` or a specific `--bind` address (a wildcard
-bind has no address worth encoding). `goway circle card --qr` prints the card
+code, using `--advertise ADDRESS` or a specific `--bind` address; with a
+wildcard bind it detects the LAN address (the interface the OS would route
+outward from; no packets are sent) and fails with a hint to pass `--advertise`
+when none is found. `goway circle card --qr` prints the card
 the same way. QR output uses the `qrcode` crate with default features off.
 
 ### 4.5 Discovery and resolution
@@ -277,10 +304,11 @@ used, so a wrong answer is rejected like any other stage.
 
 ### 4.6 Sync
 
-New remote verbs `circle-heads` and `circle-exchange` (in `remote.sh` and
-`remote.ps1`) ship operations both ways on every ssh call goway already makes,
-so rosters spread by use. Every received operation is verified before it is
-applied.
+Rosters spread through explicit `sync`, and a new epoch reaches a helper
+through `access` or `revoke --now`. There are no remote sync verbs (the
+earlier `circle-heads` / `circle-exchange` idea is not shipped), so rosters do
+not spread on ordinary ssh calls. Every received operation is verified before
+it is applied.
 
 ### 4.7 Config and files
 
@@ -311,7 +339,7 @@ welcome. A wrong fingerprint changes nothing. `revoke` asks unless `--yes`.
     goway circle init [NAME]            create a circle; this machine becomes admin 1
     goway circle card [--role ...]      print this machine's card
     goway circle admit <card>           admit a machine (admin)
-    goway circle join <welcome>         join with a welcome
+    goway circle join <welcome>         join with a welcome (`-`: read it from stdin)
     goway circle list                   members, roles, cert expiry, last seen
     goway circle revoke <name>          revoke; bump epoch; reissue; list unreachable helpers
     goway circle roles <name> <roles>   change roles (admin)
@@ -348,7 +376,7 @@ Last seen comes only from these pushes.
 |---|---|---|---|---|
 | 1 | Admin key theft | Mint a login to every helper | Separate admin key; FIDO2 recommended; 1-3 admins; two signatures to change admins at 3+, including revoking an admin | Highest risk; documented |
 | 2 | Stolen or compromised lead | RCE on trusting helpers | Short TTL; epoch bump on revoke; key file 0600 and refused if looser, or ssh-agent / FIDO2 (section 6.2) | Window until helpers hear, at most TTL |
-| 3 | Hostile-LAN pairing: MITM, spoofing | Attacker joins or impersonates | Offline blobs need no network trust; CPace PAKE with a one-time code for LAN; single use, expiring listener | User skips the comparison |
+| 3 | Hostile-LAN pairing: MITM, spoofing | Attacker joins or impersonates | Offline blobs need no network trust; CPace PAKE with a one-time code for LAN; expiring listener closed by the first completed pairing | User skips the comparison |
 | 4 | Roster rollback or replay | Removed member returns | Remove wins; tombstones permanent; heads refuse regression | Node offline since before the removal |
 | 5 | Compromised helper | Source and `--env` leak, false results | Out of scope (SECURITY.md); helper-only nodes hold no credential, so no pivot | Data already sent |
 | 6 | Principal or circle confusion | Cert reused across circle or role | Principal carries circle, role, epoch; line pins `principals=` | None expected |
@@ -370,7 +398,7 @@ Last seen comes only from these pushes.
 | 1 | Mitigated | Quorum rules in `state.rs`; admin key may be agent or FIDO2 only (6.2) |
 | 2 | Fixed | `keys.rs::ensure_keypair` refuses loose modes, symlinks, writable key dirs (INV-CIRCLE-001); tests `loose_key_mode_is_refused`, `symlinked_key_is_refused`, `writable_key_dir_is_refused` |
 | 3 | Enforced | `lan.rs` size and count caps, CPace PAKE, single-use `ListenGuard`, timeouts |
-| 4 | Enforced | `Store::commit` and `accept_roster`; tests `rollback_is_refused_and_nothing_is_written`, `rollback_is_refused` |
+| 4 | Enforced | `Store::commit`, `accept_roster` and `accept_superset`; tests `rollback_is_refused_and_nothing_is_written`, `rollback_is_refused`, `an_offer_keeping_the_head_but_dropping_an_ancestor_is_refused` |
 | 5 | Out of scope | SECURITY.md |
 | 6 | Enforced | Principal `goway-lead:<circle>:e<epoch>` plus `principals=` pin; `sshcert.rs` `accepts` tests; pin mismatch refused (INV-CIRCLE-003) |
 | 7 | Mitigated | 5 minute backdate in `sshcert.rs`; doctor skew check |

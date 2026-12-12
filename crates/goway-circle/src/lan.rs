@@ -10,7 +10,7 @@
 //! card.
 //!
 //! Flow: host `pake` -> guest `pake` -> host `proof` (fingerprints + tag) -> guest `card`
-//! (card + tag) -> host person approves -> host admits and sends `welcome`.
+//! (card + tag) -> host person approves -> host admits and sends `welcome` (tagged under the session key).
 
 use std::io::{BufRead, Read, Write};
 
@@ -26,7 +26,7 @@ use crate::pairing::{Card, MAX_CARD_CHARS, MAX_WELCOME_CHARS, Welcome};
 /// Bytes of the host's random session id.
 const SID_BYTES: usize = 16;
 /// Digits in the one-time pairing code.
-const CODE_DIGITS: usize = 8;
+const CODE_DIGITS: u32 = 8;
 /// Most characters of any message before the welcome.
 const MAX_SMALL_MSG: usize = MAX_CARD_CHARS + 1024;
 /// Most fingerprints a host may present.
@@ -91,6 +91,8 @@ pub enum Msg {
     Welcome {
         /// The welcome string.
         welcome: String,
+        /// Hex of the host's tag binding the welcome to the session key.
+        tag: String,
     },
     /// Either side: stop.
     Abort {
@@ -134,8 +136,9 @@ fn feed<D: Digest>(h: &mut D, part: &[u8]) {
 
 /// A fresh one-time pairing code, shown as "1234 5678".
 pub fn new_code() -> Result<String, LanError> {
-    let n = u64::from_be_bytes(random::<8>()?) % 10u64.pow(CODE_DIGITS as u32);
-    let digits = format!("{n:0width$}", width = CODE_DIGITS);
+    let n = u64::from_be_bytes(random::<8>()?) % 10u64.pow(CODE_DIGITS);
+    let width = CODE_DIGITS as usize;
+    let digits = format!("{n:0width$}");
     Ok(format!("{} {}", &digits[..4], &digits[4..]))
 }
 
@@ -145,7 +148,7 @@ pub fn normalize_code(typed: &str) -> Option<String> {
         .chars()
         .all(|c| c.is_ascii_digit() || c.is_whitespace() || c == '-');
     let digits: String = typed.chars().filter(char::is_ascii_digit).collect();
-    (ok && digits.len() == CODE_DIGITS).then_some(digits)
+    (ok && digits.len() == CODE_DIGITS as usize).then_some(digits)
 }
 
 /// One side's `CPace` state: the secret scalar and the code digits.
@@ -360,10 +363,12 @@ pub fn run_host<R: BufRead, W: Write>(
         );
         LanError::Admit(e)
     })?;
+    let welcome_text = welcome.encode();
     write_msg(
         writer,
         &Msg::Welcome {
-            welcome: welcome.encode(),
+            tag: tag(&isk, b"welcome", &[&blob, welcome_text.as_bytes()]),
+            welcome: welcome_text,
         },
     )?;
     info!(name = %card.name, "lan pairing: welcome sent");
@@ -422,7 +427,14 @@ pub fn run_guest<R: BufRead, W: Write>(
         },
     )?;
     match read_msg(reader, MAX_WELCOME_CHARS + 1024)? {
-        Msg::Welcome { welcome } => {
+        Msg::Welcome {
+            welcome,
+            tag: welcome_tag,
+        } => {
+            if tag(&isk, b"welcome", &[&blob, welcome.as_bytes()]) != welcome_tag {
+                warn!("lan pairing: welcome tag mismatch (tampered in transit?)");
+                return Err(protocol("welcome failed authentication"));
+            }
             let w = Welcome::decode(&welcome).map_err(|e| protocol(e.to_string()))?;
             Ok((w, ident))
         }
@@ -598,6 +610,7 @@ mod tests {
     );
 
     /// Drive host and guest over loopback TCP with the given codes and host approval.
+    #[allow(clippy::many_single_char_names)] // a, r, w and the like are the conventional names for a test session
     fn session(host_code: &str, guest_code: &str, host_says: bool) -> Run {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
@@ -652,6 +665,59 @@ mod tests {
         assert!(matches!(h, Err(LanError::Declined)));
         assert!(g.is_err());
         assert!(!admitted);
+    }
+
+    #[test]
+    fn a_welcome_swapped_in_transit_is_refused() {
+        let host_l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let host_addr = host_l.local_addr().unwrap();
+        let proxy_l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let proxy_addr = proxy_l.local_addr().unwrap();
+        let host = std::thread::spawn(move || {
+            let (s, _) = host_l.accept().unwrap();
+            let mut r = BufReader::new(s.try_clone().unwrap());
+            let mut w = s;
+            let _ = run_host(
+                &mut r,
+                &mut w,
+                "12345678",
+                &["SHA256:adminfp".to_owned()],
+                &mut |_| true,
+                &mut |_| Ok(welcome()),
+            );
+        });
+        let proxy = std::thread::spawn(move || {
+            let (guest, _) = proxy_l.accept().unwrap();
+            let up = TcpStream::connect(host_addr).unwrap();
+            let mut up_r = BufReader::new(up.try_clone().unwrap());
+            let mut up_w = up;
+            let mut g_r = BufReader::new(guest.try_clone().unwrap());
+            let mut g_w = guest;
+            let mut line = String::new();
+            // host pake -> guest, guest pake -> host, host proof -> guest, guest card -> host
+            for _ in 0..2 {
+                line.clear();
+                up_r.read_line(&mut line).unwrap();
+                g_w.write_all(line.as_bytes()).unwrap();
+                line.clear();
+                g_r.read_line(&mut line).unwrap();
+                up_w.write_all(line.as_bytes()).unwrap();
+            }
+            line.clear();
+            up_r.read_line(&mut line).unwrap();
+            let mut v: serde_json::Value = serde_json::from_str(&line).unwrap();
+            let mut other = welcome();
+            other.circle = "evil".into();
+            v["welcome"] = serde_json::Value::String(other.encode());
+            g_w.write_all(format!("{v}\n").as_bytes()).unwrap();
+        });
+        let s = TcpStream::connect(proxy_addr).unwrap();
+        let mut r = BufReader::new(s.try_clone().unwrap());
+        let mut w = s;
+        let g = run_guest(&mut r, &mut w, "12345678", &card());
+        assert!(matches!(g, Err(LanError::Protocol(_))), "{g:?}");
+        proxy.join().unwrap();
+        host.join().unwrap();
     }
 
     #[test]
