@@ -51,7 +51,8 @@ impl std::fmt::Display for Blocked {
         write!(
             f,
             "goway is holding back: too many failed logins to this host in the last {} minutes \
-             (more could get this machine banned by fail2ban); retry in about {} minute(s)",
+             (more could get this machine banned by fail2ban); retry in about {} minute(s), or, after a \
+             mistyped password, `goway add HOST --reset-throttle` forgets the count",
             WINDOW_SECS / 60,
             self.retry_in_secs.div_ceil(60).max(1)
         )
@@ -104,6 +105,24 @@ impl Ledger {
             at: now,
             user: origin == Origin::User,
         });
+    }
+
+    /// Forget every failure of `host`; the number forgotten that still counted.
+    pub fn forget(&mut self, host: &str, now: u64) -> usize {
+        let counted = self.recent(host, now);
+        self.hosts.remove(&host.to_ascii_lowercase());
+        counted
+    }
+
+    fn save(&self, path: &Path) {
+        match serde_json::to_string(self) {
+            Ok(text) => {
+                if let Err(e) = write_atomic(path, text.as_bytes()) {
+                    tracing::warn!(error = %e, "cannot save the login ledger");
+                }
+            }
+            Err(e) => tracing::warn!(error = %e, "cannot encode the login ledger"),
+        }
     }
 
     fn load(path: &Path) -> Self {
@@ -187,14 +206,21 @@ pub fn record_failure(host: &str, origin: Origin) {
         recent = ledger.recent(host, crate::state::now_secs()),
         "failed login recorded"
     );
-    match serde_json::to_string(&ledger) {
-        Ok(text) => {
-            if let Err(e) = write_atomic(path, text.as_bytes()) {
-                tracing::warn!(error = %e, "cannot save the login ledger");
-            }
-        }
-        Err(e) => tracing::warn!(error = %e, "cannot encode the login ledger"),
-    }
+    ledger.save(path);
+}
+
+/// Forget the failed logins of `host` (`goway add HOST --reset-throttle`); the
+/// number that still counted (0 with no ledger set). The helper's own count is
+/// not touched.
+pub fn reset(host: &str) -> usize {
+    let Some(path) = LEDGER_FILE.get() else {
+        return 0;
+    };
+    let mut ledger = Ledger::load(path);
+    let forgotten = ledger.forget(host, crate::state::now_secs());
+    tracing::info!(host, forgotten, "failed-login count reset on request");
+    ledger.save(path);
+    forgotten
 }
 
 /// Failures of `host` in the window (0 with no ledger set).
@@ -235,6 +261,23 @@ mod tests {
         let blocked = l.check("a", Origin::Automatic, 100).unwrap_err();
         assert_eq!(blocked.retry_in_secs, WINDOW_SECS - 100);
         assert!(l.check("a", Origin::Automatic, WINDOW_SECS + 1).is_ok());
+    }
+
+    // frob:tests crates/goway/src/ssh/attempts.rs::Ledger.forget
+    // frob:ticket 01M9P1VHQ8J1Q7CHWQ6PHT91D9
+    #[test]
+    fn forgetting_one_host_unblocks_it_and_leaves_the_others() {
+        let mut l = Ledger::default();
+        for host in ["Box", "other"] {
+            for at in 0..4 {
+                l.record(host, Origin::User, at);
+            }
+        }
+        let blocked = l.check("box", Origin::User, 4).unwrap_err();
+        assert!(blocked.to_string().contains("--reset-throttle"));
+        assert_eq!(l.forget("BOX", 4), 4);
+        assert!(l.check("box", Origin::User, 4).is_ok());
+        assert!(l.check("other", Origin::User, 4).is_err());
     }
 
     #[test]

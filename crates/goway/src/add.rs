@@ -204,6 +204,15 @@ pub fn add(
             "--rsudo and --lsudo need a terminal to confirm (or add --yes); sudo itself asks for the password".to_owned(),
         ));
     }
+    if args.reset_throttle {
+        // The Windows-side diagnosis counts under its own name.
+        let forgotten = ssh::attempts::reset(&args.host)
+            + ssh::attempts::reset(&format!("{}-windows", args.host));
+        renderer.note(format_args!(
+            "forgot {forgotten} failed login(s) to {}; if the helper's fail2ban already banned this machine, unban it there or wait",
+            args.host
+        ));
+    }
     local_check(paths, renderer, args.lsudo, args.yes)?;
 
     // 1. Key login and pinned identity (skipped when already done).

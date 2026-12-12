@@ -566,14 +566,32 @@ pub fn setup_with(
         by_hand.run(&user)?;
         remote_sys.target = key_target.clone();
     }
-    let first = remote_sys.output(facts_script);
+    let mut first = remote_sys.output(facts_script);
+    // A typo is the usual cause, so ask once more before counting it: the
+    // failure is recorded only when the second try fails too. Never at the cap.
+    let mut failures = 1;
+    if remote_sys.password
+        && first
+            .as_ref()
+            .is_err_and(|e| ssh::classify_failure(&e.to_string()) == Failure::AuthRefused)
+        && std::io::IsTerminal::is_terminal(&std::io::stdin())
+        && attempts::recent_failures(name) + 1 < attempts::TOTAL_MAX
+    {
+        renderer.warn(format_args!(
+            "That password did not work on {name}. Try once more."
+        ));
+        first = remote_sys.output(facts_script);
+        failures = 2;
+    }
     let facts = match first {
         Err(e)
             if remote_sys.password
                 && ssh::classify_failure(&e.to_string()) == Failure::AuthRefused =>
         {
             tracing::warn!(host = name, error = %e, "password login refused; key to be added by hand");
-            attempts::record_failure(name, attempts::Origin::User);
+            for _ in 0..failures {
+                attempts::record_failure(name, attempts::Origin::User);
+            }
             renderer.warn(format_args!("That password did not work on {name}."));
             renderer.note(format_args!(
                 "Most likely {user} has no password set (common with automatic login) or {name} only allows key logins; \

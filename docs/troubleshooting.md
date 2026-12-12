@@ -124,11 +124,13 @@ has no password or you are not sure: goway goes straight to the by-hand
 path below. Otherwise it logs in once with that password to install its
 key. ssh asks for the password itself, under the name you typed (goway
 never sees, stores or sends a password other than through ssh's own
-prompt), and asks exactly once (`NumberOfPasswordPrompts=1`, password
-methods only, no agent keys), so a wrong or empty password is one failed
-attempt, never several toward a fail2ban limit. goway then says "That
-password did not work on NAME", names the most likely cause and
-continues with "Let's do it the other way". `--yes` skips the question
+prompt), with one prompt per ssh login (`NumberOfPasswordPrompts=1`, password
+methods only, no agent keys). After a refused password goway says "Try
+once more" and asks one more time, because a typo is the usual cause;
+only when both fail does it count them (two failed logins), name the most
+likely cause and continue with "Let's do it the other way". A first
+mistake followed by a success is not counted by goway, though the
+helper's fail2ban does see it. `--yes` skips the question
 and goes on to the password; without a terminal there is no question.
 "Permission denied (publickey,password)" means the helper refused the
 login. Check the causes on the helper, in this order (`USER` is the
@@ -241,13 +243,16 @@ in its state directory, and stays well under that:
   causes at most 2 failed logins per helper per 10 minutes, then stops
   trying and says "holding back" with the minutes left. Candidates are
   tried with the pinned key only, never a password.
-- Steps you drive come on top: the one password attempt of `goway add`
+- Steps you drive come on top: the password attempts (at most two) of `goway add`
   and the key re-check each time you press Enter after pasting the key
   lines. In all, goway causes at most 4 failed logins per helper per 10
   minutes (under fail2ban's 5), so the paste flow is never blocked by
   background probing; if the total is reached goway stops and tells you
   to wait and rerun the same `goway add` command.
 - Only failed authentications count; a host that is simply off does not.
+- `goway add NAME --reset-throttle` forgets goway's count for NAME, for
+  example after mistyped passwords, so you need not wait or delete the
+  file. It cannot lift a ban on the helper itself (next paragraph).
 
 If a connection is refused right after failed logins, goway reports
 "probably banned". On the helper, `sudo fail2ban-client status sshd`

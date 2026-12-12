@@ -286,6 +286,10 @@ pub struct AddArgs {
     /// Do not ask before the --rsudo / --lsudo changes.
     #[arg(long, short = 'y')]
     pub yes: bool,
+    /// Forget goway's count of failed logins to this helper first (after mistyped passwords),
+    /// so it tries again now. The helper's own fail2ban keeps its own count.
+    #[arg(long)]
+    pub reset_throttle: bool,
     /// Do not try a password: print goway's key and the commands to add it by hand on the helper.
     #[arg(long)]
     pub no_password: bool,

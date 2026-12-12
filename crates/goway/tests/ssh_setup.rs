@@ -37,6 +37,11 @@ if [ "$batch" = no ] && [ -f "$HOME/../no-password" ]; then
   echo "tester@127.0.0.1: Permission denied (publickey,password)." >&2
   exit 255
 fi
+if [ "$batch" = no ] && [ -f "$HOME/../typo-once" ]; then
+  rm "$HOME/../typo-once"
+  echo "tester@127.0.0.1: Permission denied (publickey,password)." >&2
+  exit 255
+fi
 if [ "$batch" = no ]; then : >"$HOME/../password-login-happened"; fi
 if [ "$batch" = yes ]; then
   if [ -z "$idf" ] || [ ! -f "$idf.pub" ] || ! grep -qF "$(cut -d' ' -f2 "$idf.pub")" "$HOME/.ssh/authorized_keys" 2>/dev/null; then
@@ -630,6 +635,20 @@ fn golden_yes_with_a_bad_password_then_paste() {
     assert_eq!(text, GOLDEN_BAD_PASSWORD.trim_matches('\n'));
 }
 
+// frob:tests crates/goway/src/sshsetup.rs::setup_with
+// frob:ticket 01M9P1VHQ8J1Q7CHWQ6PHT91D9
+#[test]
+fn a_password_mistyped_once_is_asked_again_and_not_counted() {
+    let s = setup_world();
+    std::fs::write(s.w.root.join("typo-once"), "").unwrap();
+    let Some((status, text)) = on_a_pty(&s, &[(ASK, "y\n")]) else {
+        return;
+    };
+    assert!(status.success(), "{text}");
+    assert!(text.contains("Try once more."), "{text}");
+    assert!(s.w.root.join("password-login-happened").exists());
+}
+
 // frob:tests crates/goway/src/sshsetup.rs::knows_password
 #[test]
 fn golden_no_then_paste_never_tries_a_password() {
@@ -682,6 +701,7 @@ goway: note: To let this laptop log in to newbox without a password from now on,
 goway: note: (If tester has no password, or you are not sure, answer n: goway shows three lines to paste on newbox instead.)
 goway: Do you know the password of tester on newbox? [Y/n] y
 goway: note: ssh now asks for tester's password on newbox (typing is hidden; goway never sees or stores it).
+goway: warning: That password did not work on newbox. Try once more.
 goway: warning: That password did not work on newbox.
 goway: note: Most likely tester has no password set (common with automatic login) or newbox only allows key logins; other causes are in docs/troubleshooting.md, "goway add says Permission denied".
 goway: info: Let's do it the other way:
