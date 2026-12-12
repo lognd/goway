@@ -2049,8 +2049,7 @@ probe() {
   # The host's wall clock in whole seconds; goway computes the clock offset from it.
   printf 'epoch=%s\n' "$(date +%s)"
   if [ "$IS_DARWIN" = 1 ]; then
-    # "{ 1.23 1.45 1.67 }"
-    read -r _ l1 l5 l15 _ < <(sysctl -n vm.loadavg)
+    read -r _ l1 l5 l15 _ <<<"$(sysctl -n vm.loadavg)"
   else
     read -r l1 l5 l15 _ </proc/loadavg
   fi
