@@ -1,0 +1,11 @@
+kind = "create"
+title = "goway run does not say how to reach a Linux helper outside the default pool"
+type = "bug"
+category = "todo"
+priority = "high"
+idempotency_key = "helper-setup-5"
+acceptance = ["Given only Linux helpers, When goway run finds no host, Then the error prints the goway run --host command"]
+body = "goway run fails with 'linux host, outside the default windows pool' without the command that works."
+at = "2026-12-12T21:17:00Z"
+actor = "lognd"
+rev = 1
