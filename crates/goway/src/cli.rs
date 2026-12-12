@@ -44,6 +44,10 @@ pub struct Cli {
 #[derive(Debug, Subcommand)]
 pub enum Command {
     /// Add a helper laptop: key login, pinned identity, toolchain, all in one.
+    ///
+    /// By default `goway run` only picks helpers of this laptop's OS, so a Linux helper added
+    /// from Windows or macOS runs only when asked for: `goway run --host NAME -- CMD`, or
+    /// `goway run --needs os=linux -- CMD`.
     Add(AddArgs),
     /// Remove everything goway added, on every helper and on this laptop.
     Uninstall(UninstallArgs),

@@ -129,7 +129,10 @@ Linux laptop's `cargo` runs by accident, and sharded runs never mix
 operating systems. Ask for the other family with `--needs os=windows` (or
 a `goway.toml` rule), or pin a host with `--host NAME`; both behave as
 before. A host that has not reported its OS stays in the pool. `goway
-status` has a `default pool` column: `yes`, or `no (windows)`.
+status` has a `default pool` column: `yes`, or `no (windows)`. A Linux
+helper used from a Windows or macOS laptop is therefore reached with
+`goway run --host NAME -- CMD` or `--needs os=linux`; when nothing in the
+default pool is usable, the refusal prints that command for each such host.
 
 ## Windows hosts
 

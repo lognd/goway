@@ -507,6 +507,9 @@ pub struct Selection {
     /// The command's short name (see [`crate::fit::command_slug`]): memory peaks are kept per
     /// repository and command, since `cargo nextest run` and `cargo dev ci` peak very differently.
     pub command_slug: Option<String>,
+    /// The command as typed (shell-quoted), so a refusal can print the exact command that
+    /// would work; `None` where there is no single command.
+    pub command_line: Option<String>,
 }
 
 impl Selection {
@@ -539,6 +542,7 @@ impl Selection {
             only_host: None,
             fit: crate::fit::Mode::Off,
             command_slug: None,
+            command_line: None,
         })
     }
 

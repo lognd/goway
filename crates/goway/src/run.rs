@@ -328,6 +328,7 @@ fn run_picked(
     selection.ignore_footprint = args.ignore_footprint;
     selection.fit = crate::fit::Mode::for_run(&args.command, &args.env);
     selection.command_slug = crate::fit::command_slug(&args.command);
+    selection.command_line = Some(ssh::shell_join(&args.command));
     if own_os_only {
         selection = selection.with_default_os(needs::laptop_os());
     }

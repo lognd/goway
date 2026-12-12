@@ -370,9 +370,10 @@ fn unusable(selection: &Selection, results: &[Probed<'_>]) -> Vec<String> {
                 let a = selection.assess(p.host, probe);
                 if let Some(os) = selection.outside_pool(probe) {
                     format!(
-                        "{}: {os} host, outside the default {} pool (pin it with --host, or ask with --needs os={os})",
-                        p.host.name,
-                        selection.pool_os.as_deref().unwrap_or("?")
+                        "{name}: {os} host, outside the default {} pool; to run on it: `goway run --host {name} -- {}` (or add --needs os={os})",
+                        selection.pool_os.as_deref().unwrap_or("?"),
+                        selection.command_line.as_deref().unwrap_or("CMD"),
+                        name = p.host.name,
                     )
                 } else if a.qualifies()
                     && matches!(
@@ -2498,6 +2499,19 @@ mod tests {
         assert!(
             err.to_string()
                 .contains("idle: windows host, outside the default darwin pool"),
+            "{err}"
+        );
+    }
+
+    // frob:ticket 01M9P1VHYQC6EFHCJ08K24815H
+    // frob:tests crates/goway/src/pool.rs::unusable
+    #[test]
+    fn a_host_outside_the_default_pool_is_named_with_the_command_that_reaches_it() {
+        let mut darwin = Selection::default().with_default_os("darwin");
+        darwin.command_line = Some("cargo test".to_owned());
+        let err = pool_choice(&darwin, None).unwrap_err().to_string();
+        assert!(
+            err.contains("`goway run --host idle -- cargo test` (or add --needs os=windows)"),
             "{err}"
         );
     }
