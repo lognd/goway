@@ -6,12 +6,12 @@ category = "todo"
 priority = "high"
 reporter = "lognd"
 created = "2026-12-12T21:17:00Z"
-updated = "2026-12-12T21:17:00Z"
+updated = "2026-12-12T22:56:36Z"
 idempotency_key = "helper-setup-4"
 
 [[acceptance]]
 text = "Given a throttled host, When goway add --reset-throttle runs, Then the next attempt is allowed"
-bound = false
+bound = true
 +++
 
 auth-failures.json blocks goway add for minutes and only deleting the file resets it.
