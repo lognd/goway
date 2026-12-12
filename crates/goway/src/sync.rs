@@ -686,7 +686,7 @@ impl<'a> SshTransport<'a> {
     }
 
     /// The process that runs `call` on this host.
-    pub fn command(&self, call: &Call) -> Result<std::process::Command> {
+    pub fn command(&self, call: &Call) -> Result<ssh::Launch> {
         transport::call_command(
             self.kind,
             self.target,
@@ -960,12 +960,10 @@ impl SshTransport<'_> {
 
     fn output_inner(&self, call: &Call) -> Result<Vec<u8>> {
         self.with_script(|| {
-            let child = self
-                .command(call)?
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn_locked()
+            let mut launch = self.command(call)?;
+            launch.command.stdout(Stdio::piped()).stderr(Stdio::piped());
+            let child = launch
+                .spawn(ssh::Input::Null)
                 .map_err(|e| self.fail(format!("cannot run ssh: {e}")))?;
             let out = capture(child, MAX_HELPER_STDOUT, MAX_HELPER_STDERR)
                 .map_err(|e| self.fail(format!("cannot run ssh: {e}")))?;
@@ -1006,17 +1004,14 @@ impl SshTransport<'_> {
 
 /// Spawn `cmd`, write `input` to its stdin (from a thread, so a large
 /// output cannot deadlock), and return its stdout on success.
-pub fn exchange_child(mut cmd: std::process::Command, input: &[u8]) -> Result<Vec<u8>> {
+pub fn exchange_child(cmd: impl Into<ssh::Launch>, input: &[u8]) -> Result<Vec<u8>> {
     let spawn_err = |e: std::io::Error| Error::Ssh {
         host: String::new(),
         message: format!("cannot spawn: {e}"),
     };
-    let mut child = cmd
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn_locked()
-        .map_err(spawn_err)?;
+    let mut launch = cmd.into();
+    launch.command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = launch.spawn(ssh::Input::Pipe).map_err(spawn_err)?;
     let mut stdin = child.stdin.take();
     let out = std::thread::scope(|scope| {
         scope.spawn(|| {
@@ -1256,18 +1251,15 @@ fn nul_list<'a>(items: impl Iterator<Item = &'a str>) -> Vec<u8> {
 
 /// Spawn `cmd`, write its stdin with `feed`, and require success.
 pub fn feed_child(
-    mut cmd: std::process::Command,
+    cmd: impl Into<ssh::Launch>,
     feed: &mut dyn FnMut(&mut dyn std::io::Write) -> Result<()>,
 ) -> Result<()> {
-    let mut child = cmd
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn_locked()
-        .map_err(|e| Error::Ssh {
-            host: String::new(),
-            message: format!("cannot spawn: {e}"),
-        })?;
+    let mut launch = cmd.into();
+    launch.command.stdout(Stdio::null()).stderr(Stdio::piped());
+    let mut child = launch.spawn(ssh::Input::Pipe).map_err(|e| Error::Ssh {
+        host: String::new(),
+        message: format!("cannot spawn: {e}"),
+    })?;
     let written = child.stdin.take().map(|stdin| {
         let mut w = std::io::BufWriter::new(stdin);
         feed(&mut w).and_then(|()| {
@@ -2534,7 +2526,8 @@ mod tests {
             };
             t.command(&call)
                 .map(|c| {
-                    c.get_args()
+                    c.command
+                        .get_args()
                         .last()
                         .map(|a| a.to_string_lossy().into_owned())
                         .unwrap_or_default()

@@ -153,14 +153,15 @@ pub fn probe_line(kind: Kind, call: &Call) -> String {
 }
 
 /// The process that runs `call` on a host of `kind`, in the host's own
-/// language.
+/// language. A Unix call too long for a command line carries part of itself
+/// on standard input (see [`ssh::Launch`]).
 pub fn call_command(
     kind: Kind,
     target: &Target,
     settings: &Settings,
     policy: KeyPolicy,
     call: &Call,
-) -> Result<Command> {
+) -> Result<ssh::Launch> {
     let script = match kind {
         Kind::Unix => {
             let line = if crate::remote::is_inline_only(&target.name) {
@@ -168,11 +169,11 @@ pub fn call_command(
             } else {
                 call.bash_installed()
             };
-            return Ok(ssh::command(target, settings, policy, &line));
+            return Ok(ssh::launch(target, settings, policy, &line, false));
         }
         Kind::WindowsSsh | Kind::WindowsInterop => call.powershell(),
     };
-    command(kind, target, settings, policy, Script::Ps(&script))
+    command(kind, target, settings, policy, Script::Ps(&script)).map(ssh::Launch::from)
 }
 
 #[cfg(test)]

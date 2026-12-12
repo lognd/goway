@@ -231,6 +231,25 @@ pub fn bash_line(script: &str) -> String {
     )
 }
 
+/// `line` as a short command line plus the bytes it must first read from its
+/// standard input, for a line too long to be an argument (Windows caps a whole
+/// command line at 32767 characters). The loader reads exactly that many bytes
+/// (`dd ibs=1` never reads ahead) and evaluates them in bash, so whatever
+/// follows on standard input still reaches the script. With `probe` the loader
+/// also reports a PowerShell login shell, as [`installed_probe`] does.
+pub fn over_stdin(line: &str, probe: bool) -> (String, Vec<u8>) {
+    let loader = format!(
+        "s=$(dd ibs=1 count={} 2>/dev/null) && eval \"$s\"",
+        line.len()
+    );
+    let short = if probe {
+        probing_line(&loader)
+    } else {
+        bash_line(&loader)
+    };
+    (short, line.as_bytes().to_vec())
+}
+
 /// `text` as standard base64.
 fn encode(text: &str) -> String {
     use base64::Engine as _;

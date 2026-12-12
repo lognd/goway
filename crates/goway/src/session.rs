@@ -17,10 +17,10 @@
 
 use std::collections::BTreeMap;
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout, Stdio};
 use std::sync::{Arc, Mutex};
 
-use crate::spawn::CommandExt as _;
+use crate::ssh::{Input, Launch};
 
 /// The line the helper prints when its session loop is ready.
 pub const READY: &str = "goway-session1";
@@ -63,12 +63,11 @@ impl Session {
     /// # Errors
     ///
     /// The helper's stderr (or the spawn error) when it does not become ready.
-    pub fn start(mut cmd: Command) -> std::result::Result<Self, String> {
-        cmd.stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut child = cmd
-            .spawn_locked()
+    pub fn start(cmd: impl Into<Launch>) -> std::result::Result<Self, String> {
+        let mut launch = cmd.into();
+        launch.command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = launch
+            .spawn(Input::Pipe)
             .map_err(|e| format!("cannot start: {e}"))?;
         let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
             return Err("no pipes".to_owned());

@@ -6,14 +6,16 @@
 //! address is free to change. A wrong address fails the host key check.
 
 use std::ffi::OsString;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command, Stdio};
 
 pub mod attempts;
 pub mod mux;
 
 use crate::config::key_alias;
 use crate::paths::Paths;
+use crate::spawn::CommandExt as _;
 
 /// One concrete ssh destination: a host identity at a resolved address.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -231,6 +233,98 @@ pub fn command(target: &Target, settings: &Settings, policy: KeyPolicy, remote: 
     scrub_env(&mut cmd);
     tracing::debug!(host = %target.name, address = %target.address, port = target.port, ?policy, "ssh");
     cmd
+}
+
+/// The longest remote command line passed as an argument: Windows caps the whole
+/// local command line at 32767 characters, and ssh's own options need the rest.
+/// Longer Unix lines travel on standard input (see [`launch`]).
+pub const MAX_COMMAND_LINE: usize = 28_000;
+
+/// Where a [`Launch`]ed process gets its standard input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Input {
+    /// At end of file.
+    Null,
+    /// A pipe the caller writes to and closes.
+    Pipe,
+    /// This process's own standard input.
+    Inherit,
+}
+
+/// A process to start, with the bytes its standard input must receive first.
+#[derive(Debug)]
+pub struct Launch {
+    /// The process; set its stdout and stderr, then call [`Launch::spawn`].
+    pub command: Command,
+    /// Written to standard input before anything the caller sends.
+    pub prelude: Vec<u8>,
+}
+
+impl From<Command> for Launch {
+    fn from(command: Command) -> Self {
+        Self {
+            command,
+            prelude: Vec::new(),
+        }
+    }
+}
+
+impl Launch {
+    /// Start the process, write the prelude and give it `input`. With a
+    /// prelude, this process's own input is copied through a pipe.
+    ///
+    /// # Errors
+    ///
+    /// The error starting the process.
+    pub fn spawn(&mut self, input: Input) -> std::io::Result<Child> {
+        self.command.stdin(match input {
+            _ if !self.prelude.is_empty() => Stdio::piped(),
+            Input::Null => Stdio::null(),
+            Input::Pipe => Stdio::piped(),
+            Input::Inherit => Stdio::inherit(),
+        });
+        let mut child = self.command.spawn_locked()?;
+        if !self.prelude.is_empty()
+            && let Some(stdin) = child.stdin.as_mut()
+            && let Err(e) = stdin.write_all(&self.prelude).and_then(|()| stdin.flush())
+        {
+            // ssh ended early; its exit status and stderr say why.
+            tracing::debug!(error = %e, "cannot send the command on standard input");
+        }
+        match input {
+            Input::Null => drop(child.stdin.take()),
+            Input::Inherit if !self.prelude.is_empty() => {
+                if let Some(mut pipe) = child.stdin.take() {
+                    // Left running: it ends with the child's pipe or this process.
+                    std::thread::spawn(move || {
+                        std::io::copy(&mut std::io::stdin().lock(), &mut pipe)
+                    });
+                }
+            }
+            Input::Pipe | Input::Inherit => {}
+        }
+        Ok(child)
+    }
+}
+
+/// [`command`] for a Unix line of any length: one longer than
+/// [`MAX_COMMAND_LINE`] is sent on standard input behind a short loader (see
+/// [`crate::remote::over_stdin`]). A PowerShell line is passed as it is.
+pub fn launch(
+    target: &Target,
+    settings: &Settings,
+    policy: KeyPolicy,
+    remote: &str,
+    probe: bool,
+) -> Launch {
+    if remote.len() <= MAX_COMMAND_LINE || remote.starts_with("powershell ") {
+        return command(target, settings, policy, remote).into();
+    }
+    let (short, prelude) = crate::remote::over_stdin(remote, probe);
+    Launch {
+        command: command(target, settings, policy, &short),
+        prelude,
+    }
 }
 
 /// How ssh names the host in its password prompt: ssh shows the `HostKeyAlias`,
@@ -683,6 +777,65 @@ mod tests {
             args.iter()
                 .any(|a| a.starts_with("UserKnownHostsFile=") && a.contains("prompt hosts"))
         );
+    }
+
+    /// The characters Windows would put on the command line.
+    fn command_length(command: &Command) -> usize {
+        command
+            .get_args()
+            .map(|a| a.to_string_lossy().len() + 3)
+            .sum()
+    }
+
+    // frob:tests crates/goway/src/ssh.rs::launch
+    // frob:tests crates/goway/src/remote.rs::over_stdin
+    // frob:ticket 01M9P1VH7JV0127G7HSGG0NSWR
+    #[test]
+    fn a_line_too_long_for_windows_travels_on_stdin() {
+        let inline = crate::remote::invocation("doctor", &[]);
+        let extra = crate::remote::bash_line(&"echo x\n".repeat(2000));
+        let doctor = format!("{inline}; {extra}");
+        for line in [inline, doctor] {
+            assert!(line.len() > 32_767, "the case this guards: {}", line.len());
+            for probe in [false, true] {
+                let launch = launch(&target(), &settings(), KeyPolicy::Strict, &line, probe);
+                assert!(command_length(&launch.command) < 32_767);
+                assert_eq!(launch.prelude, line.as_bytes());
+            }
+        }
+        let short = launch(&target(), &settings(), KeyPolicy::Strict, "exit 0", false);
+        assert!(short.prelude.is_empty());
+        let ps = format!("powershell {}", "A".repeat(40_000));
+        let ps = launch(&target(), &settings(), KeyPolicy::Strict, &ps, false);
+        assert!(ps.prelude.is_empty());
+    }
+
+    // frob:tests crates/goway/src/remote.rs::over_stdin
+    // frob:ticket 01M9P1VH7JV0127G7HSGG0NSWR
+    #[cfg(unix)]
+    #[test]
+    fn the_loader_runs_the_line_and_leaves_the_rest_of_stdin_to_it() {
+        let script = format!("{}\ncat; exit 7\n", "# padding\n".repeat(20_000));
+        let line = crate::remote::bash_line("cat; exit 7");
+        let line = format!(": {}; {line}", "a".repeat(MAX_COMMAND_LINE));
+        for text in [script, line] {
+            let (short, prelude) = crate::remote::over_stdin(&text, false);
+            let mut command = Command::new("sh");
+            command
+                .args(["-c", &short])
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            let mut child = Launch { command, prelude }.spawn(Input::Pipe).unwrap();
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(b"data\x00\n")
+                .unwrap();
+            let out = child.wait_with_output().unwrap();
+            assert_eq!(out.stdout, b"data\x00\n");
+            assert_eq!(out.status.code(), Some(7));
+        }
     }
 
     // frob:tests crates/goway/src/ssh.rs::PasswordPrompt

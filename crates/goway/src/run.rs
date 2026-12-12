@@ -1225,18 +1225,16 @@ struct Beat {
 impl Beat {
     fn start(found: &Found, settings: &ssh::Settings, life: &Lifeline<'_>) -> Option<Self> {
         let call = Call::new("lifeline", &[life.remote_root, life.run_id]);
-        let mut command = match SshTransport::of(found, settings).command(&call) {
+        let mut launch = match SshTransport::of(found, settings).command(&call) {
             Ok(c) => c,
             Err(e) => {
                 tracing::warn!(error = %e, "no lifeline for this run");
                 return None;
             }
         };
-        let mut child = command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn_locked()
+        launch.command.stdout(Stdio::null()).stderr(Stdio::null());
+        let mut child = launch
+            .spawn(ssh::Input::Pipe)
             .map_err(|e| tracing::warn!(error = %e, "cannot start the run's lifeline"))
             .ok()?;
         let mut pipe = child.stdin.take()?;
@@ -1354,9 +1352,9 @@ fn stream(
     let (out_tail, err_tail) = (lostlink::Tail::default(), lostlink::Tail::default());
     // Before the command starts, so a client that dies at once is covered.
     let beat = Beat::start(found, settings, life);
-    let mut command = SshTransport::of(found, settings).command(cmd)?;
+    let mut launch = SshTransport::of(found, settings).command(cmd)?;
     if std::io::IsTerminal::is_terminal(&std::io::stderr()) {
-        command.env("CARGO_TERM_COLOR", "always");
+        launch.command.env("CARGO_TERM_COLOR", "always");
     }
     let filter_out =
         termfilter::should_filter(mode, std::io::IsTerminal::is_terminal(&std::io::stdout()));
@@ -1377,14 +1375,13 @@ fn stream(
         host: found.target.name.clone(),
         message: format!("cannot run ssh: {e}"),
     };
-    let mut child = command
-        .stdin(Stdio::inherit())
+    launch
+        .command
         .stdout(piped(filter_out || framed))
         // Read only when filtered (a terminal): an inherited stderr keeps ssh alive after a
         // SIGKILLed client, which the helper-side cleanup relies on, so no stderr tail then.
-        .stderr(piped(filter_err))
-        .spawn_locked()
-        .map_err(ssh_err)?;
+        .stderr(piped(filter_err));
+    let mut child = launch.spawn(ssh::Input::Inherit).map_err(ssh_err)?;
     let (out, err) = (child.stdout.take(), child.stderr.take());
     let (out_tail, err_tail) = (&out_tail, &err_tail);
     let status = std::thread::scope(|s| {

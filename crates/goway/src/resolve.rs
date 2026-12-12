@@ -531,9 +531,11 @@ impl Prober for SshProber {
         if let Err(blocked) = attempts::permit(&target.name, origin) {
             return Err((Failure::Throttled, blocked.to_string()));
         }
-        let mut cmd = ssh::command(target, &self.settings, policy, remote);
-        cmd.stdin(Stdio::null());
-        let output = cmd.output_locked();
+        let mut launch = ssh::launch(target, &self.settings, policy, remote, true);
+        launch.command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let output = launch
+            .spawn(ssh::Input::Null)
+            .and_then(std::process::Child::wait_with_output);
         if let Ok(out) = &output
             && String::from_utf8_lossy(&out.stderr).contains(remote::POWERSHELL_MARK)
         {

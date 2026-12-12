@@ -502,12 +502,11 @@ fn fan_out(env: &Env<'_>, renderer: Renderer, args: &RunArgs, fan: Fan) -> Resul
                                 &extra,
                                 &run_command,
                             );
-                            crate::sync::SshTransport::of(found, env.settings)
-                                .command(&cmd)?
-                                .stdin(Stdio::null())
-                                .stdout(Stdio::piped())
-                                .stderr(Stdio::piped())
-                                .spawn_locked()
+                            let mut launch =
+                                crate::sync::SshTransport::of(found, env.settings).command(&cmd)?;
+                            launch.command.stdout(Stdio::piped()).stderr(Stdio::piped());
+                            launch
+                                .spawn(crate::ssh::Input::Null)
                                 .map_err(|e| Error::Ssh {
                                     host: host.name.clone(),
                                     message: format!("cannot run ssh: {e}"),
