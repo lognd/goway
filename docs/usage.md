@@ -640,8 +640,12 @@ If a run fails while the helper's disk is (nearly) full, goway says so in
 plain words after the command's own error: that the host ran out of disk, how
 much the repository needs at least and what is free, what the disk budget
 freed afterwards, and to rerun with `--needs disk>=SIZE` or on another host.
-The disk peak is a high-water mark: it never shrinks, and a failure at a full disk
-records only what was written before it ran out.
+The disk peak is a high-water mark of the last 14 days: a smaller run does not lower it, a
+run that reaches it again renews it, and a record not renewed for 14 days is ignored and then
+replaced by the next run's figure. A failure at a full disk records only what was written
+before it ran out. Every refusal or note that quotes a figure says what it is made of (the
+recorded peak, the margin, a Windows drive's reserve, and what the build slot already holds),
+so two messages can state different amounts for one repository.
 
 ### Job limits: one job cannot take a helper down
 
@@ -701,7 +705,8 @@ Peaks never lock a run out:
   the run goes to the roomiest helper with a warning instead of failing.
 
 The recorded peak is the largest of the last five runs, not of all time, so
-one inflated run (an OOM-killed run is recorded a quarter higher) ages out.
+one inflated run (an OOM-killed run is recorded a quarter higher) ages out; a record with no
+run for 14 days is ignored, so a host held back by an old peak is tried again.
 Where goway cannot use the kernel's `memory.peak`, the sampling counts each
 process's proportional set size (`smaps_rollup` Pss, shared pages split
 between their users) rather than the plain resident size, which counts the

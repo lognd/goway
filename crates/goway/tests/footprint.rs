@@ -117,6 +117,34 @@ fn a_run_records_the_peak_footprint_and_the_probe_reports_it() {
     assert!(recorded(&w.remote).unwrap() >= peak);
 }
 
+// frob:tests crates/goway/src/footprint.rs::PEAK_DAYS
+// frob:ticket 01M9P1VJ5S11G1DS8JQG5FX3YM
+#[test]
+fn a_peak_not_renewed_for_two_weeks_is_no_longer_reported() {
+    let w = common::world();
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(15 * 24 * 3600);
+    for (dir, name) in [
+        ("footprints", "stale"),
+        ("mempeaks", "stale"),
+        ("footprints", "new"),
+    ] {
+        let dir = w.remote.join(dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(name), format!("{GIB}\n")).unwrap();
+        if name == "stale" {
+            let f = std::fs::File::options()
+                .write(true)
+                .open(dir.join(name))
+                .unwrap();
+            f.set_modified(old).unwrap();
+        }
+    }
+    let text = probe(&w, &[]);
+    assert!(text.contains("footprint.new="), "{text}");
+    assert!(!text.contains("footprint.stale="), "{text}");
+    assert!(!text.contains("mempeak.stale="), "{text}");
+}
+
 // frob:tests crates/goway/src/footprint.rs::assess
 #[test]
 fn a_tight_disk_makes_the_probe_report_what_goway_holds() {

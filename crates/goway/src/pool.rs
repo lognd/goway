@@ -958,14 +958,8 @@ fn room_shortage(selection: &Selection, probe: &Probe) -> Option<String> {
         .repo_id
         .as_deref()
         .filter(|_| !selection.footprint_ignored())?;
-    match crate::footprint::assess(probe, id) {
-        crate::footprint::Room::Short {
-            free,
-            evictable,
-            need,
-        } => Some(crate::footprint::short_text(free, evictable, need)),
-        _ => None,
-    }
+    let room = crate::footprint::assess(probe, id);
+    matches!(room, crate::footprint::Room::Short { .. }).then(|| crate::footprint::short_text(room))
 }
 
 /// The memory assessment of `probe` for the run's repository.
@@ -1034,6 +1028,7 @@ pub fn footprint_fallback(
             free,
             evictable,
             need,
+            ..
         } = crate::footprint::assess(probe, id)
         else {
             return None;
@@ -1048,8 +1043,9 @@ pub fn footprint_fallback(
     }
     let (p, has, need) = roomiest?;
     let warning = format!(
-        "no helper has disk room for this repository's recorded footprint (about {}; the roomiest, {}, can free {}); running there anyway. The record may be stale: `goway gc --repo {id}` forgets it, `--ignore-footprint` skips the check",
+        "no helper has disk room for this repository's recorded footprint (about {} with margin, from what it used there in the last {} days; the roomiest, {}, can free {}); running there anyway. The record may be stale: `goway gc --repo {id}` forgets it, `--ignore-footprint` skips the check",
         crate::status::human_bytes(need),
+        crate::footprint::PEAK_DAYS,
         p.host.name,
         crate::status::human_bytes(has),
     );

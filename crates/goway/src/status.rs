@@ -262,7 +262,7 @@ pub fn status(
     }
     if !peaks.is_empty() {
         renderer.note(
-            "a stale peak holds a repository back: `goway gc --repo ID` forgets it (`goway gc --all` forgets every one), `goway run --ignore-footprint` skips the check for one run",
+            "a peak not renewed for 14 days is ignored; a stale one can hold a repository back sooner: `goway gc --repo ID` forgets it (`goway gc --all` forgets every one), `goway run --ignore-footprint` skips the check for one run",
         );
     }
     for p in &results {

@@ -14,6 +14,11 @@ use std::collections::BTreeMap;
 use crate::pool::Probe;
 use crate::status::human_bytes;
 
+/// How long a helper's recorded disk or memory peak counts (`PEAK_DAYS` in `remote.sh`): a
+/// record not renewed for this long is ignored, so one old peak cannot hold a repository back
+/// for ever (a held-back host never runs it, so nothing else would replace the figure).
+pub const PEAK_DAYS: u32 = 14;
+
 /// The smallest margin kept free on top of a footprint (1 GiB).
 pub const MIN_MARGIN: u64 = 1 << 30;
 
@@ -275,13 +280,13 @@ pub fn judge_mem(probe: &Probe, peak: u64) -> MemRoom {
 pub fn mem_short_text(room: MemRoom) -> Option<String> {
     match room {
         MemRoom::TooSmall { total, peak, need } => Some(format!(
-            "{} of memory in total, this repository's recorded peak is {} ({} with margin)",
+            "{} of memory in total, this repository's recorded peak is {} ({} with margin; the largest of its recent runs of the last {PEAK_DAYS} days, on this or another helper)",
             human_bytes(total),
             human_bytes(peak),
             human_bytes(need)
         )),
         MemRoom::Short { avail, need } => Some(format!(
-            "{} of memory free, this repository needs about {}",
+            "{} of memory free, this repository needs about {} (its recorded peak of the last {PEAK_DAYS} days plus margin)",
             human_bytes(avail),
             human_bytes(need)
         )),
@@ -356,8 +361,12 @@ pub enum Room {
         free: u64,
         /// Bytes goway holds there that the disk budget could evict.
         evictable: u64,
-        /// Footprint plus margin.
+        /// Footprint plus margin and drive reserve.
         need: u64,
+        /// The recorded footprint itself.
+        footprint: u64,
+        /// The free space a WSL helper's Windows drive must keep (0 elsewhere).
+        reserve: u64,
     },
 }
 
@@ -372,7 +381,8 @@ pub fn assess(probe: &Probe, repo_id: &str) -> Room {
     };
     let evictable = probe.disk_used.unwrap_or(0);
     // On WSL the drive's reserve is kept on top of what the run needs.
-    let need = required(fp).saturating_add(probe.win.as_ref().map_or(0, |w| w.reserve));
+    let reserve = probe.win.as_ref().map_or(0, |w| w.reserve);
+    let need = required(fp).saturating_add(reserve);
     if free.saturating_add(evictable) >= need {
         Room::Fits
     } else {
@@ -380,17 +390,40 @@ pub fn assess(probe: &Probe, repo_id: &str) -> Room {
             free,
             evictable,
             need,
+            footprint: fp,
+            reserve,
         }
     }
 }
 
-/// One phrase saying why a helper lacks room (for the queue's wait lines and notes).
-pub fn short_text(free: u64, evictable: u64, need: u64) -> String {
+/// One phrase saying why a helper lacks room and where the figure comes from (for the queue's
+/// wait lines and notes); empty for a helper that does not lack it.
+pub fn short_text(room: Room) -> String {
+    let Room::Short {
+        free,
+        evictable,
+        need,
+        footprint,
+        reserve,
+    } = room
+    else {
+        return String::new();
+    };
+    let drive = if reserve > 0 {
+        format!(
+            ", plus {} kept free on its Windows drive",
+            human_bytes(reserve)
+        )
+    } else {
+        String::new()
+    };
     format!(
-        "{} free ({} of it evictable), this repository needs about {}",
+        "{} free ({} of it evictable), this repository needs about {} ({} is the most it used on this host in the last {PEAK_DAYS} days, plus {} margin{drive})",
         human_bytes(free),
         human_bytes(evictable),
-        human_bytes(need)
+        human_bytes(need),
+        human_bytes(footprint),
+        human_bytes(margin(footprint)),
     )
 }
 
@@ -422,6 +455,33 @@ mod tests {
         let got = parse(&kv);
         assert_eq!(got.len(), 1);
         assert_eq!(got["abc-1"], 42);
+    }
+
+    // frob:ticket 01M9P1VJ5S11G1DS8JQG5FX3YM
+    // frob:tests crates/goway/src/footprint.rs::short_text
+    #[test]
+    fn a_disk_shortage_says_where_its_figure_comes_from_and_the_helper_agrees_on_the_age() {
+        let text = short_text(Room::Short {
+            free: GIB,
+            evictable: 0,
+            need: 37 * GIB,
+            footprint: 20 * GIB,
+            reserve: 15 * GIB,
+        });
+        assert!(
+            text.contains("needs about 37.0 GiB (20.0 GiB is the most it used"),
+            "{text}"
+        );
+        assert!(
+            text.contains("in the last 14 days, plus 2.0 GiB margin"),
+            "{text}"
+        );
+        assert!(
+            text.contains("15.0 GiB kept free on its Windows drive"),
+            "{text}"
+        );
+        let script = include_str!("remote.sh");
+        assert!(script.contains(&format!("\nPEAK_DAYS={PEAK_DAYS}\n")));
     }
 
     // frob:ticket 01M44WPJWSD12YH6MEZKZE0GWF
