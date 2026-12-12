@@ -2,11 +2,12 @@
 id = "01M9P1VH06BZ5CV2MV83C0D3GP"
 title = "PowerShell exec shell on a Unix-kind helper mangles the bash command line"
 type = "bug"
-category = "todo"
+category = "done"
+outcome = "done"
 priority = "high"
 reporter = "lognd"
 created = "2026-12-12T21:16:59Z"
-updated = "2026-12-12T22:56:29Z"
+updated = "2026-12-12T22:56:49Z"
 idempotency_key = "helper-setup-1"
 
 [[acceptance]]
