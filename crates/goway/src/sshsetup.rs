@@ -568,14 +568,15 @@ pub fn setup_with(
     }
     let mut first = remote_sys.output(facts_script);
     // A typo is the usual cause, so ask once more before counting it: the
-    // failure is recorded only when the second try fails too. Never at the cap.
+    // failure is recorded only when the second try fails too. Only when two
+    // failures still leave room under the cap for the check after a hand paste.
     let mut failures = 1;
     if remote_sys.password
         && first
             .as_ref()
             .is_err_and(|e| ssh::classify_failure(&e.to_string()) == Failure::AuthRefused)
         && std::io::IsTerminal::is_terminal(&std::io::stdin())
-        && attempts::recent_failures(name) + 1 < attempts::TOTAL_MAX
+        && attempts::recent_failures(name) + 2 < attempts::TOTAL_MAX
     {
         renderer.warn(format_args!(
             "That password did not work on {name}. Try once more."
@@ -598,7 +599,9 @@ pub fn setup_with(
                  other causes are in docs/troubleshooting.md, \"goway add says Permission denied\"."
             ));
             renderer.headline(format_args!("Let's do it the other way:"));
-            by_hand.run(&user)?;
+            // The refused password proves the key is not there yet: checking it
+            // now would only spend one more failed login.
+            by_hand.paste_and_wait(&user)?;
             remote_sys.password = false;
             remote_sys.target = key_target.clone();
             remote_sys
@@ -927,6 +930,12 @@ impl HandInstall<'_> {
         if self.windows && self.elevated_install() {
             return Ok(());
         }
+        self.paste_and_wait(user)
+    }
+
+    /// [`HandInstall::run`] without the check whether the key works already.
+    fn paste_and_wait(&self, user: &str) -> Result<()> {
+        let name = self.name;
         if self.windows {
             self.renderer.headline(format_args!(
                 "On {name}, open PowerShell as Administrator and run this (goway-setup is the installer you used for {name}):"
