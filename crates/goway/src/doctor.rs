@@ -1743,8 +1743,20 @@ fn collect<'a>(
     (reports, reached, local_ssh)
 }
 
+/// Whether the Windows side can explain why a WSL helper is down: only when nothing answers on the
+/// helper's own port. A login, key or local failure says nothing about WSL, a plain Linux helper
+/// that answers is not one, and a helper on the Windows port is that sshd already.
+fn windows_side_can_explain(error: &Error, windows_port: u16) -> bool {
+    let Error::HostNotFound { misses, .. } = error else {
+        return false;
+    };
+    let mut own = misses.iter().filter(|m| m.port != windows_port).peekable();
+    own.peek().is_some() && own.all(|m| m.failure == ssh::Failure::Unreachable)
+}
+
 /// Why `host` is down: goway's error, plus a look through Windows OpenSSH at the same address
-/// when the host is a WSL helper (a Windows or interop host has no WSL side to ask about).
+/// when the host is a WSL helper (a Windows or interop host has no WSL side to ask about) and
+/// [`windows_side_can_explain`] the error.
 fn down_reason(config: &Config, host: &HostConfig, prober: &dyn Prober, error: &Error) -> String {
     let why = error.to_string();
     if Kind::of(host) != Kind::Unix {
@@ -1774,6 +1786,9 @@ fn down_reason(config: &Config, host: &HostConfig, prober: &dyn Prober, error: &
             identity: host.identity.as_ref().map(std::path::PathBuf::from),
         },
     };
+    if config.port_of(host) == windows.port || !windows_side_can_explain(error, windows.port) {
+        return why;
+    }
     let checks = wsl_down::diagnose(prober, &windows, config.port_of(host));
     wsl_down::describe(&why, &checks)
 }
@@ -2042,6 +2057,48 @@ fn exit_code(reports: &[output::HostReport]) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A Windows side that only counts how often it is asked.
+    struct Counting(std::cell::Cell<u32>);
+
+    impl Prober for Counting {
+        fn probe(&self, _: &ssh::Target, _: KeyPolicy, _: &str) -> crate::resolve::ProbeResult {
+            self.0.set(self.0.get() + 1);
+            Err((ssh::Failure::Unreachable, "timed out".to_owned()))
+        }
+    }
+
+    // frob:tests crates/goway/src/doctor.rs::down_reason
+    // frob:tests crates/goway/src/doctor.rs::windows_side_can_explain
+    // frob:ticket 01M9P1VHF90N5SM27B8BBGQ04G
+    #[test]
+    fn the_windows_side_is_asked_only_about_a_silent_wsl_port() {
+        use ssh::Failure::{HostKeyUnknown, Unreachable};
+        let asked = |port: u16, error: &Error| {
+            let config: Config = toml::from_str(&format!(
+                "[[host]]\nname = \"helios\"\naddress = \"192.0.2.7\"\nport = {port}\n"
+            ))
+            .unwrap();
+            let prober = Counting(std::cell::Cell::new(0));
+            let why = down_reason(&config, &config.hosts[0], &prober, error);
+            assert!(why.starts_with(&error.to_string()));
+            prober.0.get() > 0
+        };
+        let missed = |port, failure| Error::HostNotFound {
+            name: "helios".to_owned(),
+            misses: vec![crate::resolve::Miss {
+                address: "192.0.2.7".to_owned(),
+                port,
+                source: crate::resolve::Source::Cached,
+                failure,
+                detail: String::new(),
+            }],
+        };
+        assert!(asked(2222, &missed(2222, Unreachable)));
+        assert!(!asked(22, &missed(22, Unreachable)));
+        assert!(!asked(2222, &missed(2222, HostKeyUnknown)));
+        assert!(!asked(2222, &Error::Usage("cannot run ssh".to_owned())));
+    }
 
     // frob:tests crates/goway/src/doctor.rs::parse_openssh_version
     #[test]

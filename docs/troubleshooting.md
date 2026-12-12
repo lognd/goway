@@ -433,7 +433,9 @@ is closed but the same address answers Windows OpenSSH (port 22): it
 reports "unreachable" when nothing answers, "distro stopped" with the
 command that starts it, a keepalive task that never repeats, or "WSL
 service is not responding" (see step 7). It only reads; it never starts
-anything, and every Windows command it runs is killed on the helper
+anything. It asks only when nothing answers on the helper's own port and
+that port is not 22 (a plain Linux helper on 22, a refused login or an
+unpinned key says nothing about WSL). Every Windows command it runs is killed on the helper
 after 10 seconds, so a deadlocked `wsl.exe` cannot pile up sshd sessions. To do the same by hand, from your main
 laptop (HELIOS is the helper, USER its Windows user, 192.0.2.7 its
 address; use your own):
