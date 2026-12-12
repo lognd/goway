@@ -122,7 +122,7 @@ fn a_run_records_the_peak_footprint_and_the_probe_reports_it() {
 #[test]
 fn a_peak_not_renewed_for_two_weeks_is_no_longer_reported() {
     let w = common::world();
-    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(15 * 24 * 3600);
+    let old = std::time::SystemTime::now() - std::time::Duration::from_hours(15 * 24);
     for (dir, name) in [
         ("footprints", "stale"),
         ("mempeaks", "stale"),

@@ -2128,7 +2128,7 @@ probe_footprints() {
   local f v max=0 free
   for f in "$1"/footprints/*; do
     [ -f "$f" ] || continue
-    fresh_peak "$f" || continue
+    fresh "$f" || continue
     v=$({ cat "$f" 2>/dev/null || true; } | head -1)
     case "$v" in "" | *[!0-9]*) continue ;; esac
     printf 'footprint.%s=%s\n' "${f##*/}" "$v"
@@ -2459,17 +2459,17 @@ footprint_file() { printf '%s/footprints/%s' "$1" "$2"; }
 # repository, so only age can retire a figure that no longer holds.
 PEAK_DAYS=14
 
-# fresh_peak FILE: whether the peak record FILE exists and is not stale.
-fresh_peak() {
-  [ -f "$1" ] && [ -z "$(find "$1" -mmin "+$((PEAK_DAYS * 1440))" 2>/dev/null)" ]
+# fresh FILE: whether the peak record FILE exists and is not stale.
+fresh() {
+  [ -n "$(find "$1" -mtime -$PEAK_DAYS 2>/dev/null)" ]
 }
 
 # footprint_of ROOT REPO_ID: the recorded peak, 0 when none or stale.
 footprint_of() {
   local v f
   f=$(footprint_file "$1" "$2")
-  fresh_peak "$f" || { printf 0; return 0; }
-  v=$({ cat "$f" 2>/dev/null || true; } | head -1)
+  fresh "$f" || f=/dev/null
+  v=$(head -1 "$f" 2>/dev/null || true)
   case "$v" in "" | *[!0-9]*) v=0 ;; esac
   printf '%s' "$v"
 }
@@ -2518,16 +2518,16 @@ mempeak_record() {
   f=$(mempeak_file "$1" "$2")
   mkdir -p "${f%/*}" 2>/dev/null || return 0
   # Runs of a stale record are not carried into the new one.
-  fresh_peak "$f" || rm -f "$f"
+  fresh "$f" || rm -f "$f"
   { { cat "$f" 2>/dev/null || true; printf '%s\n' "$3"; } | grep -E '^[0-9]+$' | tail -n "$MEMPEAK_RUNS" >"$f.tmp.$$" 2>/dev/null && mv -f "$f.tmp.$$" "$f" 2>/dev/null; } || rm -f "$f.tmp.$$"
   return 0
 }
 
 # mempeak_of FILE: the largest recorded peak in FILE, 0 when none or stale.
 mempeak_of() {
-  local v
-  fresh_peak "$1" || { printf 0; return 0; }
-  v=$({ grep -E '^[0-9]+$' "$1" 2>/dev/null || true; } | sort -n | tail -1)
+  local v f=$1
+  fresh "$f" || f=/dev/null
+  v=$({ grep -E '^[0-9]+$' "$f" 2>/dev/null || true; } | sort -n | tail -1)
   printf '%s' "${v:-0}"
 }
 
@@ -2610,9 +2610,9 @@ make_room() {
   [ "${free:-0}" -lt "$need" ] || return 0
   before=$GC_FREED
   evict "$root" "$(date +%s)" apply "" "${6:-0}" "$need" "" exact
-  printf 'goway: this repository needs about %s on this host and %s was free; the disk budget freed %s first (from the %s it used here at most in the last %s days, plus margin, less the %s its build slot already holds)\n' \
+  printf 'goway: this repository needs about %s on this host and %s was free; the disk budget freed %s first (%s %s-day peak + margin, less %s in its slot)\n' \
     "$(human "$need")" "$(human "${free:-0}")" "$(human $((GC_FREED - before)))" \
-    "$(human "$fp")" "$PEAK_DAYS" "$(human "${own:-0}")" >&2
+    "$(human $fp)" "$PEAK_DAYS" "$(human ${own:-0})" >&2
 }
 
 # drive_guard ROOT MAX_DISK MIN_FREE: on WSL, keep the reserve on the Windows drive. When the
@@ -2657,8 +2657,8 @@ disk_full_note() {
   before=$GC_FREED
   evict "$root" "$(date +%s)" apply "" "${6:-0}" "${7:-0}" ""
   freed=$((GC_FREED - before))
-  printf 'goway: this host ran out of disk (%s free of %s). This repository needs at least %s here (the %s it has used, plus margin); the disk budget freed %s afterwards. Run it again with --needs disk>=%sG, or on another host.\n' \
-    "$(human "$free")" "$(human "$total")" "$(human "$need")" "$(human "$fp")" "$(human "$freed")" "$(((need + gib - 1) / gib))" >&2
+  printf 'goway: this host ran out of disk (%s free of %s). This repository needs at least %s here (%s used + margin); the disk budget freed %s afterwards. Run it again with --needs disk>=%sG, or on another host.\n' \
+    "$(human "$free")" "$(human "$total")" "$(human "$need")" "$(human $fp)" "$(human "$freed")" "$(((need + gib - 1) / gib))" >&2
 }
 
 # evict_slot CACHE_DIR K NOW MODE REPO: evict one build slot (its tree-K and
