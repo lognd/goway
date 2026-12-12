@@ -1,0 +1,11 @@
+kind = "create"
+title = "Footprint figures do not say where they come from and stale peaks never expire"
+type = "bug"
+category = "todo"
+priority = "high"
+idempotency_key = "helper-setup-6"
+acceptance = ["Given an old recorded peak, When the estimate is made, Then it is ignored and the message names the source of each figure"]
+body = "Disk estimates changed between runs (22.5 GiB then 16.5 GiB) and recorded peaks kept holding a repository back."
+at = "2026-12-12T21:17:00Z"
+actor = "lognd"
+rev = 1
