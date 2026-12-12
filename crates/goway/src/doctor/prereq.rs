@@ -492,7 +492,10 @@ mod tests {
         assert!(Prereqs::default().probe_script().is_none());
         assert_eq!(Prereqs::default().wrap("base"), "base");
         let wrapped = prereqs().wrap("base");
-        assert!(wrapped.starts_with("base; bash -c 'eval "), "{wrapped}");
+        assert!(
+            wrapped.starts_with("base; bash -c \"exec bash <(echo "),
+            "{wrapped}"
+        );
         assert!(!wrapped.contains('\n') && !wrapped.contains('\\') && !wrapped.contains('!'));
         // The wrapped command is valid shell.
         let ok = std::process::Command::new("bash")

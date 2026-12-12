@@ -533,7 +533,13 @@ impl Prober for SshProber {
         }
         let mut cmd = ssh::command(target, &self.settings, policy, remote);
         cmd.stdin(Stdio::null());
-        match cmd.output_locked() {
+        let output = cmd.output_locked();
+        if let Ok(out) = &output
+            && String::from_utf8_lossy(&out.stderr).contains(remote::POWERSHELL_MARK)
+        {
+            remote::mark_powershell(&target.name);
+        }
+        match output {
             Ok(out) if out.status.success() => {
                 let (noise, payload) = remote::split_frame(out.stdout);
                 let mut text = String::from_utf8_lossy(&payload).into_owned();

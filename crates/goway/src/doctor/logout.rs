@@ -214,7 +214,10 @@ mod tests {
             .map(|s| s.success());
         assert_ne!(ok.ok(), Some(false));
         let line = wrap("base", "x/goway");
-        assert!(line.starts_with("base; bash -c 'eval "), "{line}");
+        assert!(
+            line.starts_with("base; bash -c \"exec bash <(echo "),
+            "{line}"
+        );
         assert!(!line.contains('\n') && !line.contains('\\') && !line.contains('!'));
     }
 }

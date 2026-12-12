@@ -1,0 +1,1 @@
+goway reaches a Windows OpenSSH helper whose exec shell is PowerShell: remote commands survive its quoting, exit codes are kept, and a run in WSL no longer fails copy verification when its parent process belongs to another user.

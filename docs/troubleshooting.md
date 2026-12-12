@@ -93,9 +93,13 @@ non-interactive sessions would otherwise land in goway's protocol.
 goway is built for that:
 
 - The command line the login shell sees is plain text (`bash -c` with a
-  base64 payload), so fish, csh, tcsh and others run bash with the script
-  and your command unchanged. Quotes, backslashes and `!` in your command
-  are never parsed by the login shell.
+  base64 payload), so fish, csh, tcsh, PowerShell (a Windows OpenSSH server
+  in front of WSL) and others run bash with the script and your command
+  unchanged. Quotes, backslashes and `!` in your command are never parsed
+  by the login shell.
+- When that login shell is PowerShell, goway notices it on the probe and
+  adds `; exit $LASTEXITCODE` to the lines it sends there, so your
+  command's exit status is not collapsed to 0 or 1.
 - goway's output starts with a marker line; everything a startup file
   printed before it is dropped, for `goway run` and for every internal
   call. (Text printed on stderr is shown as is.)

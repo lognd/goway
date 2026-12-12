@@ -379,9 +379,7 @@ pub fn assess_project(facts: &BTreeMap<String, String>, needs: &projneeds::Needs
 /// travels as base64 like [`remote::invocation`]'s payload, so a login shell
 /// that rejects newlines, backslashes or bangs (fish, csh) still accepts it.
 fn append_script(base: &str, script: &str) -> String {
-    use base64::Engine as _;
-    let b64 = base64::engine::general_purpose::STANDARD.encode(script);
-    format!("{base}; bash -c 'eval \"$(printf %s {b64} | base64 -d)\"'")
+    format!("{base}; {}", remote::bash_line(script))
 }
 
 /// Tools goway's remote side and the fixes need.
@@ -1116,8 +1114,9 @@ impl FixRunner for SshFixRunner<'_> {
             }
             .display()
         } else {
-            format!("bash -c {}", ssh::shell_quote(command))
+            command.to_owned()
         };
+        let script = remote::bash_line(&script);
         let mut cmd = ssh::command(
             &self.found.target,
             self.settings,

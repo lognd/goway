@@ -694,7 +694,7 @@ fn finish_setup(paths: &Paths, renderer: Renderer, f: &Finish<'_>) -> Result<u8>
             ..(*settings).clone()
         },
     }
-    .probe(&check_target, KeyPolicy::Strict, "true")
+    .probe(&check_target, KeyPolicy::Strict, "exit 0")
     .is_ok();
 
     // 4. Config: identity and pool membership.
@@ -815,7 +815,7 @@ impl HandInstall<'_> {
                 ..self.settings.clone()
             },
         }
-        .probe(self.target, KeyPolicy::Strict, "true")
+        .probe(self.target, KeyPolicy::Strict, "exit 0")
         .is_ok()
     }
 

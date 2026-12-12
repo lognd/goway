@@ -1,5 +1,5 @@
 # goway remote side. Sent inline with every ssh call and run as
-#   bash -c 'eval "$(printf %s <base64 of: set -- VERB ARGS; this script> | base64 -d)"' goway
+#   bash -c "exec bash <(echo <base64 of: set -- VERB ARGS; this script>|base64 -d)" goway
 # so the remote needs nothing installed beyond bash, GNU findutils, tar,
 # coreutils and util-linux (flock); on macOS the same GNU tools from Homebrew. Every directory goway owns carries a
 # meta.json label and a lock file that is flock-held while in use.
@@ -552,7 +552,7 @@ verify_gate() {
       [ "$v" = ok ] && return 0
       return 1
     fi
-    kill -0 "$PPID" 2>/dev/null || return 1
+    alive "$PPID" || return 1
     sleep 0.1
   done
   return 1
@@ -957,16 +957,16 @@ watchdog() {
   local session=$1 pidfile=$2 pid="" memdir=${3:-}
   trap '' HUP PIPE
   while [ -z "$pid" ]; do
-    kill -0 "$session" 2>/dev/null || return 0
+    alive "$session" || return 0
     sleep 0.2
     pid=$(cat "$pidfile" 2>/dev/null || true)
   done
-  while kill -0 "$session" 2>/dev/null && kill -0 "$pid" 2>/dev/null; do
+  while alive "$session" && kill -0 "$pid" 2>/dev/null; do
     if [ -n "$memdir" ]; then mem_sample "$pid" "$memdir"; fi
     sleep 0.5
   done
   # The leader may be gone while its background processes run on: stop the whole job.
-  if ! kill -0 "$session" 2>/dev/null && [ -n "$memdir" ]; then stop_job "$memdir" "$pid" "${memdir##*/}"; fi
+  if ! alive "$session" && [ -n "$memdir" ]; then stop_job "$memdir" "$pid" "${memdir##*/}"; fi
 }
 
 # How long (seconds) lifeline waits for the client's next heartbeat byte. Long on
@@ -1840,7 +1840,7 @@ run() {
   lost_note "$work"
   # A failed command: before blaming the code, goway compares every synced
   # file the command did not itself change with the laptop's.
-  if [ -n "$verify" ] && [ "$rc" -ne 0 ] && [ ! -e "$work/lost" ] && kill -0 "$PPID" 2>/dev/null; then
+  if [ -n "$verify" ] && [ "$rc" -ne 0 ] && [ ! -e "$work/lost" ] && alive "$PPID"; then
     tree_stamps "$rundir" >"$work/stamps.after"
     comm -z -12 "$work/stamps.before" "$work/stamps.after" | sed -z "s/^\\([^$SOH]*$SOH\\)\\{2\\}//" |
       sort -z >"$work/untouched"
@@ -1951,6 +1951,11 @@ static_facts() {
 cores() {
   if [ "$IS_DARWIN" = 1 ]; then sysctl -n hw.ncpu; else nproc; fi
 }
+
+# alive PID: whether that process exists. kill -0 alone is refused (EPERM) for another user's
+# process, such as the root-owned /init that is the parent of a WSL session reached through
+# Windows sshd.
+alive() { kill -0 "$1" 2>/dev/null || [ -d "/proc/$1" ]; }
 
 # machine: this host's CPU architecture, spelled as Linux does (arm64 is aarch64).
 machine() {

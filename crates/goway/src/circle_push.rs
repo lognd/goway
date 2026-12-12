@@ -124,7 +124,7 @@ pub struct SshPusher {
 
 impl Pusher for SshPusher {
     fn push(&self, host: &str, offer: &RosterOffer) -> std::result::Result<Option<u64>, String> {
-        let remote = offer.remote_command();
+        let remote = crate::remote::bash_line(&offer.remote_command());
         let config =
             crate::config::Config::load(&self.paths.config_file()).map_err(|e| e.to_string())?;
         let host = config.host(host).map_err(|e| e.to_string())?;

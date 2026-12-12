@@ -199,7 +199,8 @@ fn prepare_control_dir(dir: &Path) -> bool {
     }
 }
 
-/// An ssh command running `remote` (a shell command line) on `target`.
+/// An ssh command running `remote` (a shell command line) on `target`; a bash
+/// line is adjusted for the host's login shell (see [`crate::remote::for_login_shell`]).
 pub fn command(target: &Target, settings: &Settings, policy: KeyPolicy, remote: &str) -> Command {
     let checked;
     let settings = match &settings.control_dir {
@@ -226,7 +227,7 @@ pub fn command(target: &Target, settings: &Settings, policy: KeyPolicy, remote: 
         .and_then(|dir| mux::socket(dir, target));
     let mut cmd = Command::new("ssh");
     cmd.args(args_with(target, settings, policy, socket.as_deref()))
-        .arg(remote);
+        .arg(crate::remote::for_login_shell(&target.name, remote).as_ref());
     scrub_env(&mut cmd);
     tracing::debug!(host = %target.name, address = %target.address, port = target.port, ?policy, "ssh");
     cmd

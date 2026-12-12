@@ -38,7 +38,7 @@ struct Out {
 
 impl RemoteSystem {
     fn exec(&self, script: &str, input: Option<&[u8]>) -> SysResult<Out> {
-        let remote = format!("sh -c {}", ssh::shell_quote(script));
+        let remote = crate::remote::bash_line(script);
         let mut cmd = ssh::command(&self.target, &self.settings, KeyPolicy::Strict, &remote);
         if self.password {
             ssh::allow_password(&mut cmd, self.prompt.as_ref());

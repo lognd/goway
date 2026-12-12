@@ -24,7 +24,7 @@ if [ -e '{root}/dead' ]; then
   exit 255
 fi
 if [ -e '{root}/asleep' ]; then
-  verb=$(printf %s "$line" | sed -n 's/.* \([A-Za-z0-9+\/=]\{{40,\}}\) .*/\1/p' | base64 -d | sed -n 's/^set -- \([a-z-]*\).*/\1/p')
+  verb=$(printf %s "$line" | sed -n 's/.* echo \([A-Za-z0-9+\/=]\{{40,\}}\)|base64.*/\1/p' | base64 -d | sed -n 's/^set -- \([a-z-]*\).*/\1/p')
   if [ "$verb" = run ]; then
     : > '{root}/dead'
     echo "client_loop: send disconnect: Broken pipe" >&2

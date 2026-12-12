@@ -197,19 +197,16 @@ pub const SCRIPT_SH_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/remot
 pub const MAX_LINE: usize = 126_000;
 
 /// The remote command line running `verb` with `args`, safe for any login
-/// shell. The login shell only ever sees `bash -c '<fixed text>' goway`:
-/// no quote, backslash, `!` or newline of the script or its arguments
-/// reaches fish, csh or any other shell's parser. The script, with the
-/// verb and its arguments set as positional parameters, travels as base64
-/// and bash decodes and evaluates it; the first thing it prints is
-/// [`FRAME_MARK`].
+/// shell (see [`bash_line`]). The script, with the verb and its arguments
+/// set as positional parameters, travels as base64 and bash decodes and runs
+/// it; the first thing it prints is [`FRAME_MARK`].
 pub fn invocation(verb: &str, args: &[&str]) -> String {
     let payload = format!(
         "printf '\\001goway-frame\\n'\nset -- {}\n{}",
         shell_join(&verb_words(verb, args)),
         without_comments(SCRIPT)
     );
-    wrap_payload(&payload)
+    bash_line(&payload)
 }
 
 /// `verb` followed by `args`, as one word list.
@@ -219,12 +216,64 @@ fn verb_words<'a>(verb: &'a str, args: &[&'a str]) -> Vec<&'a str> {
     words
 }
 
-/// The login-shell-safe line that makes bash evaluate `payload`: the shell
-/// only ever sees `bash -c '<fixed text>' goway` around base64.
-fn wrap_payload(payload: &str) -> String {
+/// The line that makes the helper's bash run `script`, whatever its login
+/// shell is. The shell only ever sees
+/// `bash -c "exec bash <(echo BASE64|base64 -d)" goway`: nothing of the script
+/// reaches its parser, and the double-quoted word holds no `$`, backslash,
+/// `!` or newline, so sh, bash, zsh, fish, csh, `cmd.exe` and PowerShell
+/// (a Windows OpenSSH server in front of WSL) all pass it on unchanged.
+/// Standard input stays the caller's, byte for byte. A script file is used
+/// rather than `source <(...)`, which bash 3.2 (macOS) silently skips.
+pub fn bash_line(script: &str) -> String {
+    format!(
+        "bash -c \"exec bash <(echo {}|base64 -d)\" goway",
+        encode(script)
+    )
+}
+
+/// `text` as standard base64.
+fn encode(text: &str) -> String {
     use base64::Engine as _;
-    let b64 = base64::engine::general_purpose::STANDARD.encode(payload);
-    format!("bash -c 'eval \"$(printf %s {b64} | base64 -d)\"' goway")
+    base64::engine::general_purpose::STANDARD.encode(text)
+}
+
+/// [`bash_line`] that also reports a PowerShell login shell: the word
+/// `w$SHELL` is `w` there (it has no `SHELL` variable) and `w/bin/...`
+/// in a Unix shell, and the script answers the former with
+/// [`POWERSHELL_MARK`] on stderr before anything else.
+fn probing_line(script: &str) -> String {
+    let script = format!("if [ \"${{1-}}\" = w ]; then echo {POWERSHELL_MARK} >&2; fi\n{script}");
+    format!(
+        "bash -c \"exec bash <(echo {}|base64 -d) w$SHELL\" goway",
+        encode(&script)
+    )
+}
+
+/// What a probe writes to stderr when the helper's login shell is PowerShell.
+pub const POWERSHELL_MARK: &str = "goway-shell=powershell";
+
+/// Hosts whose login shell is PowerShell (learned from a probe).
+static POWERSHELL_HOSTS: std::sync::Mutex<std::collections::BTreeSet<String>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+/// Remember that `host`'s login shell is PowerShell (this process only).
+pub fn mark_powershell(host: &str) {
+    if let Ok(mut set) = POWERSHELL_HOSTS.lock() {
+        set.insert(host.to_owned());
+    }
+}
+
+/// `line` as it must be sent to `host`. PowerShell ends a `-c` command with
+/// status 0 or 1 whatever the program returned, so for a host marked by
+/// [`mark_powershell`] a bash line also gets `; exit $LASTEXITCODE`. Other
+/// shells are never sent that: csh and `set -u` shells fail on it.
+pub fn for_login_shell<'a>(host: &str, line: &'a str) -> std::borrow::Cow<'a, str> {
+    let marked = POWERSHELL_HOSTS.lock().is_ok_and(|set| set.contains(host));
+    if marked && line.starts_with("bash -c ") {
+        format!("{line}; exit $LASTEXITCODE").into()
+    } else {
+        line.into()
+    }
 }
 
 /// The full sha256 of [`SCRIPT`], lowercase hex: what a helper's installed
@@ -276,7 +325,7 @@ pub fn installed_invocation(verb: &str, args: &[&str]) -> String {
         sh_locate(),
         sh_verify("$f"),
     );
-    wrap_payload(&payload)
+    bash_line(&payload)
 }
 
 /// [`installed_invocation`] for a probe: a missing script is answered with
@@ -290,7 +339,7 @@ pub fn installed_probe(verb: &str, args: &[&str]) -> String {
         sh_locate(),
         sh_verify("$f"),
     );
-    wrap_payload(&payload)
+    probing_line(&payload)
 }
 
 /// The command line that installs [`SCRIPT`] on a Unix helper from its
@@ -309,7 +358,7 @@ pub fn unix_install() -> String {
         sh_verify("$t"),
         script_id(),
     );
-    wrap_payload(&payload)
+    bash_line(&payload)
 }
 
 /// Hosts whose helper could not keep an installed copy (read-only home, no
@@ -455,10 +504,11 @@ mod tests {
         // A script and arguments full of quotes, backslashes, bangs and
         // newlines reach the login shell only as base64.
         let line = invocation("run", &["it's", "a\\b", "!x", "two\nlines"]);
-        assert!(line.starts_with("bash -c 'eval \"$(printf %s "), "{line}");
-        assert!(line.ends_with(" | base64 -d)\"' goway"), "{line}");
+        assert!(line.starts_with("bash -c \"exec bash <(echo "), "{line}");
+        assert!(line.ends_with("|base64 -d)\" goway"), "{line}");
         assert!(!line.contains('\n') && !line.contains('\\') && !line.contains('!'));
-        assert_eq!(line.matches('\'').count(), 2, "one quoted word only");
+        assert!(!line.contains('$') && !line.contains('\''), "{line}");
+        assert_eq!(line.matches('"').count(), 2, "one quoted word only");
         assert!(
             line.len() < MAX_LINE,
             "the encoded script is {} bytes; the limit is {MAX_LINE}",
@@ -625,13 +675,80 @@ mod tests {
             short.len() * 20 < SCRIPT.len(),
             "must not grow with remote.sh"
         );
-        assert!(short.starts_with("bash -c 'eval \"$(printf %s "), "{short}");
+        assert!(short.starts_with("bash -c \"exec bash <(echo "), "{short}");
         assert!(!short.contains('\n') && !short.contains('\\') && !short.contains('!'));
         let long = "x".repeat(2 * 1024);
         let line = installed_invocation("run", &[long.as_str(), "--", "cargo", "test"]);
         assert!(line.len() < 8192, "{} bytes", line.len());
         assert!(unix_install().len() < 4096);
         assert!(installed_probe("probe", &[]).len() < 4096);
+    }
+
+    // frob:tests crates/goway/src/remote.rs::for_login_shell
+    // frob:ticket 01M9P1VH06BZ5CV2MV83C0D3GP
+    #[test]
+    fn only_a_powershell_login_shell_is_asked_for_the_exit_code() {
+        let line = installed_invocation("ping", &[]);
+        assert_eq!(for_login_shell("plain-host-for-test", &line), line);
+        mark_powershell("ps-host-for-test");
+        assert_eq!(
+            for_login_shell("ps-host-for-test", &line),
+            format!("{line}; exit $LASTEXITCODE")
+        );
+        assert_eq!(for_login_shell("ps-host-for-test", "exit 0"), "exit 0");
+    }
+
+    // frob:tests crates/goway/src/remote.rs::installed_probe
+    // frob:ticket 01M9P1VH06BZ5CV2MV83C0D3GP
+    #[test]
+    fn a_probe_asks_which_shell_read_it() {
+        let line = installed_probe("probe", &[]);
+        assert!(line.ends_with("|base64 -d) w$SHELL\" goway"), "{line}");
+    }
+
+    #[cfg(unix)]
+    // frob:tests crates/goway/src/remote.rs::installed_probe
+    // frob:ticket 01M9P1VH06BZ5CV2MV83C0D3GP
+    #[test]
+    fn a_probe_reports_powershell_only_without_a_shell_variable() {
+        let cache = tempfile::tempdir().unwrap();
+        let line = installed_probe("ping", &[]);
+        // PowerShell expands `$SHELL` to nothing; an unset variable does the same in sh.
+        let ps = run_line(cache.path(), &format!("unset SHELL; {line}"), b"");
+        assert!(String::from_utf8_lossy(&ps.stderr).contains(POWERSHELL_MARK));
+        let unix = run_line(cache.path(), &format!("SHELL=/bin/sh; {line}"), b"");
+        assert!(!String::from_utf8_lossy(&unix.stderr).contains(POWERSHELL_MARK));
+    }
+
+    // frob:tests crates/goway/src/remote.rs::SCRIPT
+    // frob:ticket 01M9P1VH06BZ5CV2MV83C0D3GP
+    #[test]
+    fn the_architecture_comes_from_uname_only() {
+        // HOSTTYPE names the bash build, not the CPU: an x86_64 bash on an
+        // aarch64 machine says x86_64.
+        for script in [SCRIPT, SCRIPT_PS] {
+            assert!(!script.contains("HOSTTYPE") && !script.contains("MACHTYPE"));
+        }
+        assert!(SCRIPT.contains("case \"$(uname -m)\" in"));
+    }
+
+    #[cfg(target_os = "linux")]
+    // frob:tests crates/goway/src/remote.rs::SCRIPT
+    // frob:ticket 01M9P1VH06BZ5CV2MV83C0D3GP
+    #[test]
+    fn a_session_parent_owned_by_another_user_counts_as_alive() {
+        // Under Windows sshd the parent of a WSL session is root's /init;
+        // pid 1 stands in for it.
+        let alive = SCRIPT.lines().find(|l| l.starts_with("alive() ")).unwrap();
+        let run = |pid: &str| {
+            std::process::Command::new("bash")
+                .args(["-c", &format!("{alive}\nalive {pid}")])
+                .status()
+                .unwrap()
+                .success()
+        };
+        assert!(run("1"));
+        assert!(!run("999999999"));
     }
 
     // frob:tests crates/goway/src/remote.rs::mark_inline_only
