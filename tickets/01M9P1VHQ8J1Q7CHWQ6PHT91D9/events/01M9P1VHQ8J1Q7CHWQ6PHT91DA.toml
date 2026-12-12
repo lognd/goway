@@ -1,0 +1,11 @@
+kind = "create"
+title = "A few mistyped passwords lock goway add out with no way to reset"
+type = "bug"
+category = "todo"
+priority = "high"
+idempotency_key = "helper-setup-4"
+acceptance = ["Given a throttled host, When goway add --reset-throttle runs, Then the next attempt is allowed"]
+body = "auth-failures.json blocks goway add for minutes and only deleting the file resets it."
+at = "2026-12-12T21:17:00Z"
+actor = "lognd"
+rev = 1
