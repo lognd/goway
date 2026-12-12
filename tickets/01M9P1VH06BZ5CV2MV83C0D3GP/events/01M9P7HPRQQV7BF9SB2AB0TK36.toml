@@ -1,0 +1,25 @@
+kind = "evidence"
+accepts = [1]
+captured_at = "2026-12-12T22:56:27Z"
+digest = "d5f5b5267c29129e2482a15a02c55119fdea96b73d7222697632407b548a7cda"
+exit_code = 0
+head = "a2d91de607646f4dec75b4a3f827fc9ca40c3bfa"
+inline = '''
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.25s
+\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}
+ Nextest run ID 2936c1a0-c750-4db6-83bd-3ba66512aaa5 with nextest profile: default
+    Starting 1 test across 65 binaries (548 tests skipped)
+        PASS [   0.056s] goway remote::tests::only_a_powershell_login_shell_is_asked_for_the_exit_code
+\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}
+     Summary [   0.059s] 1 test run: 1 passed, 548 skipped
+'''
+passed = true
+provider = "nextest"
+ref = "-p goway -E 'test(powershell_login_shell)'"
+size = 571
+status = "measured"
+test_count = 1
+tests_digest = "29042ec1fa95f7098f2513453720bc6ccc315bd7b10bdc100a2d5eb9ae2447e5"
+at = "2026-12-12T22:56:27Z"
+actor = "lognd"
+rev = 1
