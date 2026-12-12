@@ -1,0 +1,33 @@
+kind = "evidence"
+accepts = [1]
+captured_at = "2026-12-12T22:56:47Z"
+digest = "8ecec13081ae902a5e30359489c4598b95b7f9c27d0b179549056f66b973e3db"
+exit_code = 0
+head = "a2d91de607646f4dec75b4a3f827fc9ca40c3bfa"
+inline = '''
+
+\u{2713} fix/helper-setup-bugs ci \u{b7} 49035590069
+Triggered via push about 17 minutes ago
+
+JOBS
+\u{2713} windows in 5m52s (ID 150829556739)
+\u{2713} linux in 7m10s (ID 150829557003)
+\u{2713} wheel in 2m13s (ID 150829557062)
+\u{2713} macos in 11m57s (ID 150829557153)
+
+ANNOTATIONS
+- Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.
+macos: .github#1
+
+
+For more information about a job, try: gh run view --job=<job-id>
+View this run on GitHub: https://github.com/lognd/goway/actions/runs/49035590069
+'''
+passed = true
+provider = "command"
+ref = "gh run view 49035590069 --exit-status"
+size = 551
+status = "measured"
+at = "2026-12-12T22:56:47Z"
+actor = "lognd"
+rev = 1

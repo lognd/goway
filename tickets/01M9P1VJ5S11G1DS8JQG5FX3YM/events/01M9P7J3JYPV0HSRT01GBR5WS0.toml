@@ -1,0 +1,25 @@
+kind = "evidence"
+accepts = [1]
+captured_at = "2026-12-12T22:56:40Z"
+digest = "0c6c1de9dbe11a417cbda62b3ce820ead0b4854452f399041024641c88bbb381"
+exit_code = 0
+head = "a2d91de607646f4dec75b4a3f827fc9ca40c3bfa"
+inline = '''
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.31s
+\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}
+ Nextest run ID 00997392-bf99-4fa2-a400-bc8166bd518d with nextest profile: default
+    Starting 1 test across 65 binaries (548 tests skipped)
+        PASS [   0.023s] goway footprint::tests::a_disk_shortage_says_where_its_figure_comes_from_and_the_helper_agrees_on_the_age
+\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}
+     Summary [   0.027s] 1 test run: 1 passed, 548 skipped
+'''
+passed = true
+provider = "nextest"
+ref = "-p goway -E 'test(disk_shortage_says_where)'"
+size = 599
+status = "measured"
+test_count = 1
+tests_digest = "8406992f59fb0bdad64bfc27d9f544f835ae57502e66bdf4bdac128c51ab5dc6"
+at = "2026-12-12T22:56:40Z"
+actor = "lognd"
+rev = 1
