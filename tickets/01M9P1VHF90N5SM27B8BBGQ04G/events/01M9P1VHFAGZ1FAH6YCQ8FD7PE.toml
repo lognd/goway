@@ -1,0 +1,11 @@
+kind = "create"
+title = "doctor diagnoses a Windows side for a plain Linux helper"
+type = "bug"
+category = "todo"
+priority = "high"
+idempotency_key = "helper-setup-3"
+acceptance = ["Given a helper known to be plain Linux, When doctor runs, Then no Windows side diagnosis is made"]
+body = "doctor logs 'Windows ssh answers but refuses the login host=NAME-windows' for a helper that is not WSL."
+at = "2026-12-12T21:17:00Z"
+actor = "lognd"
+rev = 1
