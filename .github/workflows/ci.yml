@@ -85,7 +85,7 @@ jobs:
   macos:
     # The client, the install scripts and goway's remote script on macOS
     # (bash 3.2, BSD userland; the remote script runs on Homebrew's GNU tools).
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
