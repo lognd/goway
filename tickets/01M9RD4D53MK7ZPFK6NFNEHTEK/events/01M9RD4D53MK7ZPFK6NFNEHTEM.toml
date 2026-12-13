@@ -1,0 +1,10 @@
+kind = "create"
+title = "circles.md says goway-setup --join is not implemented"
+type = "docs"
+category = "todo"
+priority = "medium"
+acceptance = ["Given docs/circles.md, When read, Then it describes goway-setup --join as implemented"]
+body = "Stale header."
+at = "2026-12-13T19:12:33Z"
+actor = "lognd"
+rev = 1
