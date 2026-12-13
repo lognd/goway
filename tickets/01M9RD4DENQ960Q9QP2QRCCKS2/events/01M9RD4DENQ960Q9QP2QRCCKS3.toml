@@ -1,0 +1,10 @@
+kind = "create"
+title = "Double-clicking goway-setup.exe or goway.exe flashes and closes"
+type = "bug"
+category = "todo"
+priority = "medium"
+acceptance = ["Given a double-clicked binary that owns its console, When run without arguments, Then it says what to do and waits for Enter, and never waits from a shell or pipe"]
+body = "clap prints help and exits."
+at = "2026-12-13T19:12:34Z"
+actor = "lognd"
+rev = 1
