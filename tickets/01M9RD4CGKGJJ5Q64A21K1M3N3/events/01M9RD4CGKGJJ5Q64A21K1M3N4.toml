@@ -1,0 +1,10 @@
+kind = "create"
+title = "Native helper join writes access lines sshd ignores for an administrator account"
+type = "bug"
+category = "todo"
+priority = "high"
+acceptance = ["Given a Windows-native helper whose ssh login account is an administrator, When goway-setup joins a circle, Then access lines go to administrators_authorized_keys or the exact elevated command is printed"]
+body = "circle access was run without --windows-admin."
+at = "2026-12-13T19:12:33Z"
+actor = "lognd"
+rev = 1
