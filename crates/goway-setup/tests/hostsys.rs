@@ -1132,27 +1132,48 @@ fn goway_jobs_are_counted_in_a_running_distro_and_a_stopped_one_has_none() {
 #[test]
 fn joining_runs_join_then_access_as_the_user() {
     let fake = Fake::new(vec![
+        ("written by goway-setup", 0, "/home/u/.local/bin/goway\n"),
         ("circle join", 0, "ok\n"),
         ("circle access", 0, "2 lines\n"),
     ]);
     let out = sys(&fake).join_circle("gww1.ABC", "SHA256:x").unwrap();
     assert_eq!(out, "2 lines");
     let log = fake.log.borrow();
-    assert_eq!(log.len(), 2);
+    assert_eq!(log.len(), 3);
     assert!(
-        log[0]
+        log[1]
             .args
             .join(" ")
-            .contains("--exec goway circle join - --fingerprint SHA256:x")
+            .contains("--exec /home/u/.local/bin/goway circle join - --fingerprint SHA256:x")
     );
-    assert_eq!(log[0].stdin.as_deref(), Some(&b"gww1.ABC"[..]));
-    assert!(!log[0].args.contains(&"root".to_owned()));
+    assert_eq!(log[1].stdin.as_deref(), Some(&b"gww1.ABC"[..]));
+    assert!(log.iter().all(|i| !i.args.contains(&"root".to_owned())));
+}
+
+// frob:tests crates/goway-setup/src/hostsys.rs::join_circle
+// frob:tests crates/goway-setup/src/hostsys.rs::circle_card
+#[test]
+fn circle_commands_never_run_through_the_windows_goway_in_the_distro() {
+    let fake = Fake::new(vec![("written by goway-setup", 1, "")]);
+    let err = sys(&fake).join_circle("gww1.ABC", "SHA256:x").unwrap_err();
+    assert!(err.to_string().contains("install.sh"), "{err}");
+    assert!(sys(&fake).circle_card().is_err());
+    let log = fake.log.borrow();
+    assert_eq!(log.len(), 2, "only the two probes ran: {log:?}");
+    let probe = log[0].args.join(" ");
+    assert!(probe.contains("/mnt/*|*.exe") && probe.contains(".local/bin/goway"));
+    let script = goway_wrapper("/mnt/c/goway.exe");
+    for command in ["circle card", "circle join", "circle access", "circle pair-join"] {
+        assert!(script.contains(command), "{command} is refused");
+    }
+    assert!(script.ends_with("exec '/mnt/c/goway.exe' \"$@\"\n"));
 }
 
 // frob:tests crates/goway-setup/src/hostsys.rs::join_circle
 #[test]
 fn a_large_welcome_never_appears_in_argv() {
     let fake = Fake::new(vec![
+        ("written by goway-setup", 0, "/home/u/.local/bin/goway\n"),
         ("circle join", 0, "ok\n"),
         ("circle access", 0, "2 lines\n"),
     ]);
@@ -1163,25 +1184,32 @@ fn a_large_welcome_never_appears_in_argv() {
         let argv_len: usize = inv.args.iter().map(String::len).sum();
         assert!(argv_len < 500, "argv is {argv_len} bytes");
     }
-    assert_eq!(log[0].stdin.as_deref(), Some(welcome.as_bytes()));
+    assert_eq!(log[1].stdin.as_deref(), Some(welcome.as_bytes()));
 }
 
 // frob:tests crates/goway-setup/src/hostsys.rs::join_circle
 #[test]
 fn a_failed_join_stops_before_access() {
-    let fake = Fake::new(vec![("circle join", 1, "bad fingerprint\n")]);
+    let fake = Fake::new(vec![
+        ("written by goway-setup", 0, "/home/u/.local/bin/goway\n"),
+        ("circle join", 1, "bad fingerprint\n"),
+    ]);
     assert!(sys(&fake).join_circle("gww1.ABC", "SHA256:x").is_err());
-    assert_eq!(fake.log.borrow().len(), 1);
+    assert_eq!(fake.log.borrow().len(), 2);
 }
 
 // frob:tests crates/goway-setup/src/hostsys.rs::circle_card
 #[test]
 fn the_card_comes_from_goway_circle_card_as_the_user() {
-    let fake = Fake::new(vec![("circle card", 0, "gwc1.ABC\n")]);
+    let fake = Fake::new(vec![
+        ("written by goway-setup", 0, "/home/u/.local/bin/goway\n"),
+        ("circle card", 0, "gwc1.ABC\n"),
+    ]);
     assert_eq!(sys(&fake).circle_card().unwrap(), "gwc1.ABC");
     let log = fake.log.borrow();
-    assert!(log[0].args.join(" ").contains("--exec goway circle card"));
-    assert!(!log[0].args.contains(&"root".to_owned()));
+    let card = log[1].args.join(" ");
+    assert!(card.contains("--exec /home/u/.local/bin/goway circle card"));
+    assert!(!log[1].args.contains(&"root".to_owned()));
 }
 
 // frob:tests crates/goway-setup/src/hostsys.rs::native_circle_card
@@ -1278,13 +1306,22 @@ fn goway_is_planned_into_the_distro_as_journaled_changes_only_when_missing() {
             },
         ]
     );
-    assert_eq!(
-        goway_wrapper("/m/it's"),
-        "#!/bin/sh\n# written by goway-setup\nexec '/m/it'\\''s' \"$@\"\n"
-    );
+    assert!(goway_wrapper("/m/it's").ends_with("\nexec '/m/it'\\''s' \"$@\"\n"));
+    assert!(goway_wrapper("/m").starts_with("#!/bin/sh\n# written by goway-setup\n"));
     let present = Fake::new(vec![("command -v goway", 0, "/usr/bin/goway\n")]);
     assert!(sys(&present).goway_link_changes(exe).unwrap().is_empty());
     assert_eq!(present.log.borrow().len(), 1, "nothing is planned over it");
+    // Our own 0.2 wrapper is replaced by the one that refuses identity commands.
+    let outdated = Fake::new(vec![
+        ("command -v goway", 0, "/usr/local/bin/goway\n"),
+        (
+            "head -n 3",
+            0,
+            "#!/bin/sh\n# written by goway-setup\nexec '/mnt/c/p/bin/goway.exe' \"$@\"\n",
+        ),
+        ("wslpath -u", 0, "/mnt/c/p/bin/goway.exe\n"),
+    ]);
+    assert_eq!(sys(&outdated).goway_link_changes(exe).unwrap().len(), 2);
 }
 
 // frob:tests crates/goway-setup/src/hostsys.rs::goway_link_changes

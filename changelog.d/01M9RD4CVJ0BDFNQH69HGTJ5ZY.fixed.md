@@ -1,0 +1,1 @@
+goway-setup runs circle commands with the distribution's own Linux goway (never the wrapper around the Windows goway.exe, which now refuses them), and the elevated uninstall accepts a journal that holds that wrapper.

@@ -160,7 +160,7 @@ pub fn validate_join(
 /// The command that joins the circle inside the distro, for the retry hint.
 pub fn join_command(welcome: &str, fingerprint: &str) -> String {
     format!(
-        "goway circle join {} --fingerprint {} && goway circle access",
+        "~/.local/bin/goway circle join {} --fingerprint {} && ~/.local/bin/goway circle access",
         shell_quote(welcome),
         shell_quote(fingerprint)
     )

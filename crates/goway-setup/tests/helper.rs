@@ -372,7 +372,7 @@ fn join_needs_a_whole_welcome_and_a_fingerprint() {
     assert!(validate_join(Some("gww1.ABC"), Some("nope")).is_err());
     assert!(
         join_command("gww1.ABC", FP)
-            .starts_with("goway circle join gww1.ABC --fingerprint SHA256:")
+            .starts_with("~/.local/bin/goway circle join gww1.ABC --fingerprint SHA256:")
     );
 }
 

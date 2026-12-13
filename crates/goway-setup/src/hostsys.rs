@@ -256,6 +256,13 @@ fn circle_join_steps(
     Ok(out.text())
 }
 
+/// `argv` (starting with `goway`) with `program` in place of its first word.
+fn with_program<'a>(program: &'a str, argv: &[&'a str]) -> Vec<&'a str> {
+    std::iter::once(program)
+        .chain(argv.iter().skip(1).copied())
+        .collect()
+}
+
 /// `goway circle card` through `run`; the card text on success.
 fn circle_card_step(run: impl Fn(&[&str]) -> SysResult<Output>) -> SysResult<String> {
     let out = run(&["goway", "circle", "card"])?;
@@ -267,10 +274,43 @@ fn circle_card_step(run: impl Fn(&[&str]) -> SysResult<Output>) -> SysResult<Str
 }
 
 /// Where the distro's `goway` wrapper for the Windows `goway.exe` goes.
-const GOWAY_LINK: &str = "/usr/local/bin/goway";
+pub(crate) const GOWAY_LINK: &str = "/usr/local/bin/goway";
+
+/// Prints the first `goway` of the distro's default user that is a Linux program: the one
+/// `install.sh` puts in `~/.local/bin`, then the one on `PATH`; never a wrapper for, or a link
+/// into, the Windows installation. Exits 1 when there is none.
+const NATIVE_GOWAY_PROBE: &str = r#"for f in "$HOME/.local/bin/goway" "$(command -v goway)"; do
+[ -x "$f" ] || continue
+case "$(readlink -f "$f")" in /mnt/*|*.exe) continue;; esac
+head -n 3 "$f" | grep -q 'written by goway-setup' && continue
+printf '%s\n' "$f"; exit 0
+done; exit 1"#;
+
+/// What to do when the distro has no Linux `goway` for the circle commands.
+const NO_NATIVE_GOWAY: &str = "this distribution has no Linux goway, and the Windows goway.exe \
+would use the Windows identity and authorized_keys. Install it inside the distribution with: \
+curl -fsSL https://github.com/lognd/goway/releases/latest/download/install.sh | bash";
 
 /// The wrapper script that runs the Windows executable at the distro path `target`.
+///
+/// It refuses the circle commands that act on *this machine's* identity or `authorized_keys`:
+/// run through Windows interop they would act on the Windows ones, not the distribution's.
 pub fn goway_wrapper(target: &str) -> String {
+    format!(
+        "#!/bin/sh\n# written by goway-setup\n\
+         case \" $* \" in\n\
+         *\" circle card \"*|*\" circle join \"*|*\" circle access \"*|*\" circle pair-join \"*)\n\
+         \x20   echo 'goway: this is the Windows goway.exe, which would use the Windows identity and \
+         authorized_keys. Install goway in this distribution (install.sh) and run ~/.local/bin/goway.' >&2\n\
+         \x20   exit 2 ;;\n\
+         esac\n\
+         exec '{}' \"$@\"\n",
+        target.replace('\'', "'\\''")
+    )
+}
+
+/// The wrapper goway-setup 0.2 wrote; journals made then must still be accepted.
+pub fn legacy_goway_wrapper(target: &str) -> String {
     format!(
         "#!/bin/sh\n# written by goway-setup\nexec '{}' \"$@\"\n",
         target.replace('\'', "'\\''")
@@ -612,9 +652,22 @@ impl<R: Runner> HostSystem<R> {
     /// by `fingerprint`), then install its access lines (`goway circle access`); returns the
     /// last command's output.
     pub fn join_circle(&self, welcome: &str, fingerprint: &str) -> SysResult<String> {
+        let goway = self.native_distro_goway()?;
         circle_join_steps(welcome, fingerprint, NativeAccess::User, |argv, stdin| {
-            self.wsl_user_stdin(argv, stdin)
+            self.wsl_user_stdin(&with_program(&goway, argv), stdin)
         })
+    }
+
+    /// The absolute path of the Linux `goway` of the distro's default user.
+    fn native_distro_goway(&self) -> SysResult<String> {
+        let out = self.wsl_user(&["sh", "-c", NATIVE_GOWAY_PROBE])?;
+        let path = out.text();
+        if out.success() && path.starts_with('/') && !path.contains(['\n', '\r', '\0']) {
+            tracing::debug!(%path, "using the distro's Linux goway");
+            return Ok(path);
+        }
+        tracing::warn!("no Linux goway in the distro");
+        Err(SystemError::InvalidState(NO_NATIVE_GOWAY.to_owned()))
     }
 
     /// The journaled changes that make `goway` resolvable in the distro: empty when
@@ -623,10 +676,10 @@ impl<R: Runner> HostSystem<R> {
     /// `wslpath` and WSL interop). A script rather than a symlink, so the journal can write and
     /// revert it like any other file.
     pub fn goway_link_changes(&self, goway_exe: &Path) -> SysResult<Vec<Change>> {
-        if self
-            .wsl_raw(&["sh", "-c", "command -v goway"], None)?
-            .success()
-        {
+        let found = self.wsl_raw(&["sh", "-c", "command -v goway"], None)?;
+        // An existing goway is left alone, except a wrapper of ours from an earlier version
+        // (which forwarded every command, circle identity ones included).
+        if found.success() && !self.is_outdated_wrapper(&found.text())? {
             tracing::debug!("goway is already on the distro PATH");
             return Ok(Vec::new());
         }
@@ -649,10 +702,24 @@ impl<R: Runner> HostSystem<R> {
         ])
     }
 
+    /// Whether the `goway` at `path` is a wrapper goway-setup 0.2 wrote.
+    fn is_outdated_wrapper(&self, path: &str) -> SysResult<bool> {
+        if path != GOWAY_LINK {
+            return Ok(false);
+        }
+        let out = self.wsl_raw(&["head", "-n", "3", GOWAY_LINK], None)?;
+        let text = out.text();
+        let mut lines = text.lines().skip(1);
+        Ok(out.success()
+            && lines.next() == Some("# written by goway-setup")
+            && lines.next().is_some_and(|l| l.starts_with("exec '")))
+    }
+
     /// This machine's circle card as the distro's default user (`goway circle card`, which
     /// creates the node key when none exists yet).
     pub fn circle_card(&self) -> SysResult<String> {
-        circle_card_step(|argv| self.wsl_user(argv))
+        let goway = self.native_distro_goway()?;
+        circle_card_step(|argv| self.wsl_user(&with_program(&goway, argv)))
     }
 
     /// [`HostSystem::join_circle`] for a native helper: runs `goway_exe` directly as the

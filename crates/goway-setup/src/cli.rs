@@ -863,7 +863,7 @@ fn show_card(r: Renderer, card: Result<String, SystemError>) {
         Err(e) => {
             tracing::error!(error = %e, "could not make the circle card");
             r.notice(&format!(
-                "could not make the circle card ({e}); run: goway circle card"
+                "could not make the circle card: {e}; then run: goway circle card"
             ));
         }
     }

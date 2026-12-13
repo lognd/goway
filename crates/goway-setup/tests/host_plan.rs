@@ -852,3 +852,58 @@ fn the_distro_is_wsls_default_or_the_only_candidate_never_a_guess() {
         Err(host::DistroPick::Ambiguous(v(&["Ubuntu", "Debian"])))
     );
 }
+
+// frob:tests crates/goway-setup/src/host.rs::validate_journal
+#[test]
+fn the_journaled_goway_wrapper_is_accepted_by_the_elevated_uninstall() {
+    use goway_setup::hostsys::{goway_wrapper, legacy_goway_wrapper};
+    let layout = layout("p");
+    let settings = HostSettings {
+        distro: "Ubuntu".into(),
+        port: DEFAULT_PORT,
+        allow_from: Vec::new(),
+        network: NetworkMode::Mirrored,
+        native: None,
+    };
+    let target = format!(
+        "/mnt{}",
+        layout.goway_exe.display().to_string().replace('\\', "/")
+    );
+    let check = |contents: String, prior: Option<String>, path: &str| {
+        let mut journal = goway_journal::Journal::new("t");
+        for (change, prior) in [
+            (
+                Change::WriteFile {
+                    path: path.into(),
+                    contents,
+                },
+                Prior::File { contents: prior },
+            ),
+            (
+                Change::SetUnixMode {
+                    path: path.into(),
+                    mode: 0o755,
+                },
+                Prior::Mode { mode: 0o644 },
+            ),
+        ] {
+            journal.entries.push(goway_journal::Entry {
+                change,
+                prior,
+                reverted: false,
+            });
+        }
+        host::validate_journal(&journal, &layout, &settings, Path::new(HOME)).is_ok()
+    };
+    let link = "/usr/local/bin/goway";
+    let wrapper = goway_wrapper(&target);
+    let old = legacy_goway_wrapper(&target);
+    assert!(check(wrapper.clone(), None, link));
+    assert!(check(old.clone(), None, link), "a journal from 0.2.x");
+    assert!(check(wrapper.clone(), Some(old), link), "an upgraded wrapper");
+    assert!(!check(wrapper.clone(), None, "/etc/passwd"));
+    assert!(!check(goway_wrapper("/tmp/evil"), None, link));
+    assert!(!check(goway_wrapper(&format!("/tmp/../{target}")), None, link));
+    assert!(!check("#!/bin/sh\nrm -rf /\n".into(), None, link));
+    assert!(!check(wrapper, Some("#!/bin/sh\nrm -rf /\n".into()), link));
+}

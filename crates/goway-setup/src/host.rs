@@ -11,6 +11,7 @@ use goway_journal::{Change, Entry, Journal, Prior, RegValue, ResourceKind};
 use serde::{Deserialize, Serialize};
 
 use crate::entry::host_uninstall_values;
+use crate::hostsys::{goway_wrapper, legacy_goway_wrapper};
 use crate::layout::{DEFAULT_PROFILE, Layout};
 use crate::relay::{
     self, LISTEN_ADDRESS, PortProxyRule, PortProxySpec, REFRESH_MINUTES, RelayTaskSpec,
@@ -1148,6 +1149,54 @@ fn action_expected(
     }
 }
 
+/// Whether `entry` is one of the two changes that install the distro's `goway` wrapper: the
+/// script at `/usr/local/bin/goway` for this install's `goway.exe` (its prior state nothing or
+/// an earlier such wrapper), or its 0755 mode.
+fn is_goway_wrapper_entry(entry: &goway_journal::Entry, layout: &Layout) -> bool {
+    let link = std::path::Path::new(crate::hostsys::GOWAY_LINK);
+    let ours = |script: &str| wraps_installed_goway(script, layout);
+    match &entry.change {
+        Change::WriteFile { path, contents } if path == link => {
+            ours(contents)
+                && match &entry.prior {
+                    Prior::Noop | Prior::File { contents: None } => true,
+                    Prior::File {
+                        contents: Some(old),
+                    } => ours(old),
+                    _ => false,
+                }
+        }
+        Change::SetUnixMode { path, mode: 0o755 } if path == link => {
+            prior_fits(&entry.change, &entry.prior).is_ok()
+        }
+        _ => false,
+    }
+}
+
+/// Whether `script` is exactly a goway wrapper (current or 0.2) whose target is the distro view
+/// of `layout`'s `goway.exe`.
+fn wraps_installed_goway(script: &str, layout: &Layout) -> bool {
+    let Some(target) = script
+        .rsplit_once("\nexec '")
+        .and_then(|(_, rest)| rest.strip_suffix("' \"$@\"\n"))
+        .map(|quoted| quoted.replace("'\\''", "'"))
+    else {
+        return false;
+    };
+    let exe = layout.goway_exe.display().to_string().replace('\\', "/");
+    let tail = match exe.split_once(':') {
+        Some((drive, rest)) if drive.len() == 1 => {
+            format!("/{}{rest}", drive.to_ascii_lowercase())
+        }
+        _ => exe,
+    };
+    target.starts_with('/')
+        && target.ends_with(&tail)
+        && !target.split('/').any(|part| part == "..")
+        && !target.contains(['\n', '\r', '\0'])
+        && (script == goway_wrapper(&target) || script == legacy_goway_wrapper(&target))
+}
+
 /// Refuse a host journal holding anything the host plan for `settings` could not have produced.
 ///
 /// Run by the elevated uninstall before it reverts a single entry (see
@@ -1169,6 +1218,10 @@ pub fn validate_journal(
         })
     };
     for (index, entry) in journal.entries.iter().enumerate() {
+        // The distro wrapper is planned from the running system, not by the host plan.
+        if settings.native.is_none() && is_goway_wrapper_entry(entry, layout) {
+            continue;
+        }
         if let Change::Action { kind, target, .. } = &entry.change {
             // Actions are recorded, never replayed: undo only reports them. They are still held
             // to what this install does, so a planted entry cannot pass for a real one.
