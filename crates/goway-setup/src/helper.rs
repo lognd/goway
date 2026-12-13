@@ -166,6 +166,24 @@ pub fn join_command(welcome: &str, fingerprint: &str) -> String {
     )
 }
 
+/// The commands that retry a join on a native Windows helper, one per line: each runs in
+/// PowerShell, and `goway_exe` is named in full. An administrator login account needs
+/// `--windows-admin`, which only an administrator PowerShell can run.
+pub fn native_join_commands(
+    welcome: &str,
+    fingerprint: &str,
+    goway_exe: &std::path::Path,
+    admin_account: bool,
+) -> String {
+    let goway = format!("& '{}'", goway_exe.display().to_string().replace('\'', "''"));
+    let flag = if admin_account { " --windows-admin" } else { "" };
+    format!(
+        "{goway} circle join {} --fingerprint {}\n{goway} circle access{flag}",
+        shell_quote(welcome),
+        shell_quote(fingerprint)
+    )
+}
+
 /// What the next-steps block needs to know about this helper.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HelperInfo {

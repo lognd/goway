@@ -375,3 +375,16 @@ fn join_needs_a_whole_welcome_and_a_fingerprint() {
             .starts_with("goway circle join gww1.ABC --fingerprint SHA256:")
     );
 }
+
+// frob:tests crates/goway-setup/src/helper.rs::native_join_commands
+#[test]
+fn native_retry_commands_work_in_powershell() {
+    use goway_setup::helper::native_join_commands;
+    let exe = std::path::Path::new("C:\\Program Files\\it's\\goway.exe");
+    let cmds = native_join_commands("gww1.ABC", FP, exe, true);
+    assert!(!cmds.contains("&&"), "Windows PowerShell 5.1 has no &&");
+    let lines: Vec<_> = cmds.lines().collect();
+    assert!(lines[0].starts_with("& 'C:\\Program Files\\it''s\\goway.exe' circle join gww1.ABC"));
+    assert!(lines[1].ends_with("circle access --windows-admin"));
+    assert!(native_join_commands("gww1.ABC", FP, exe, false).ends_with("circle access"));
+}

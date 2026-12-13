@@ -1,0 +1,1 @@
+goway-setup --join on a native Windows helper with an administrator login account now writes the circle's lines to administrators_authorized_keys, or prints the command to run in an administrator PowerShell, instead of writing a file sshd ignores.

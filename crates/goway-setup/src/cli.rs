@@ -15,7 +15,9 @@ use crate::host::{
     self, DEFAULT_DISTRO, DEFAULT_PORT, HostFacts, HostParams, HostSettings, Keepalive,
     NetworkChoice, NetworkMode, host_plan,
 };
-use crate::hostsys::{HostSystem, Invocation, ProcessRunner, Runner, probe_wsl, wsl_exe_present};
+use crate::hostsys::{
+    HostSystem, Invocation, NativeAccess, ProcessRunner, Runner, probe_wsl, wsl_exe_present,
+};
 use crate::layout::{DEFAULT_PROFILE, Layout};
 use crate::native::{self, NATIVE_PORT};
 use crate::plan::{Component, Sources, build};
@@ -793,31 +795,59 @@ fn join_circle(r: Renderer, distro: &str, welcome: &str, fingerprint: &str) {
 
 /// [`join_circle`] for a native helper, running the installed `goway.exe` as the current user.
 fn join_native(r: Renderer, layout: &Layout, welcome: &str, fingerprint: &str) {
+    let admin = login_account(layout).is_some_and(|a| a.admin);
+    let commands =
+        helper::native_join_commands(welcome, fingerprint, &layout.goway_exe, admin);
+    let shell = if admin {
+        "an administrator PowerShell"
+    } else {
+        "PowerShell"
+    };
     if let Some(account) = other_login_account(layout) {
         tracing::warn!(%account, "not joining the circle as the installing account");
         r.notice(&format!(
             "not joining the circle here: ssh logins land on {account}, not on the account running this install. \
-             Sign in as {account} and run: {}",
-            helper::join_command(welcome, fingerprint)
+             Sign in as {account} and run in {shell}:\n{commands}"
         ));
         return;
     }
     let sys = HostSystem::new(DEFAULT_DISTRO);
     show_card(r, sys.native_circle_card(&layout.goway_exe));
-    report_join(
-        r,
-        sys.native_join_circle(&layout.goway_exe, welcome, fingerprint),
-        welcome,
-        fingerprint,
-    );
+    let access = NativeAccess::choose(admin, elevate::is_elevated());
+    match sys.native_join_circle(&layout.goway_exe, welcome, fingerprint, access) {
+        Ok(text) if access == NativeAccess::NeedsElevation => {
+            tracing::info!("joined the circle; the access step needs an administrator PowerShell");
+            let goway = layout.goway_exe.display().to_string().replace('\'', "''");
+            r.notice(&format!(
+                "joined the circle. {text}\nssh logins for an administrator account read \
+                 %ProgramData%\\ssh\\administrators_authorized_keys, so finish in an administrator \
+                 PowerShell:\n& '{goway}' circle access --windows-admin"
+            ));
+        }
+        Ok(text) => {
+            tracing::info!("joined the circle from the welcome");
+            r.notice(&format!("joined the circle. {text}"));
+        }
+        Err(e) => {
+            tracing::error!(error = %e, "could not join the circle");
+            r.notice(&format!(
+                "could not join the circle ({e}); run in {shell}:\n{commands}"
+            ));
+        }
+    }
+}
+
+/// The ssh login account the native install recorded.
+fn login_account(layout: &Layout) -> Option<crate::native::KeyAccount> {
+    let settings = app::load_settings(layout).ok().flatten()?;
+    Some(settings.native?.account)
 }
 
 /// The ssh login account of the native install when it is not the account running this process
 /// (the circle state belongs to the account that logs in); `None` when they are the same or the
 /// settings or the current account cannot be read.
 fn other_login_account(layout: &Layout) -> Option<String> {
-    let settings = app::load_settings(layout).ok().flatten()?;
-    let account = settings.native?.account.name;
+    let account = login_account(layout)?.name;
     let user = std::env::var("USERNAME").ok()?;
     let current = match std::env::var("USERDOMAIN") {
         Ok(domain) => format!("{domain}\\{user}"),

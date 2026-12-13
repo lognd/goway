@@ -202,13 +202,39 @@ impl HostSystem<ProcessRunner> {
     }
 }
 
+/// Where a native Windows helper's circle access lines must go, and whether this process can
+/// write them: sshd reads an administrator's keys only from
+/// `%ProgramData%\ssh\administrators_authorized_keys`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NativeAccess {
+    /// The login account is an ordinary user: its profile's `authorized_keys`.
+    User,
+    /// The login account is an administrator and this process is elevated.
+    Administrator,
+    /// The login account is an administrator and this process is not elevated: the access step
+    /// is left for an administrator PowerShell.
+    NeedsElevation,
+}
+
+impl NativeAccess {
+    /// The choice for a login account that is (not) an administrator, from an (un)elevated run.
+    pub fn choose(admin_account: bool, elevated: bool) -> Self {
+        match (admin_account, elevated) {
+            (false, _) => Self::User,
+            (true, true) => Self::Administrator,
+            (true, false) => Self::NeedsElevation,
+        }
+    }
+}
+
 /// The two circle commands that join a helper, run through `run` (which gets the full argv,
 /// starting with `goway`, and optional stdin); the welcome travels on stdin (`join -`) so a
 /// large circle never hits the OS command-line limit. Stops at the first failure and returns
-/// the access step's output.
+/// the access step's output. With [`NativeAccess::NeedsElevation`] only the join runs.
 fn circle_join_steps(
     welcome: &str,
     fingerprint: &str,
+    access: NativeAccess,
     run: impl Fn(&[&str], Option<&[u8]>) -> SysResult<Output>,
 ) -> SysResult<String> {
     let join = ["goway", "circle", "join", "-", "--fingerprint", fingerprint];
@@ -217,7 +243,12 @@ fn circle_join_steps(
         return Err(cmd_error("goway circle join", &out));
     }
     tracing::info!(step = "join", "circle step done");
-    let out = run(&["goway", "circle", "access"], None)?;
+    let argv: &[&str] = match access {
+        NativeAccess::User => &["goway", "circle", "access"],
+        NativeAccess::Administrator => &["goway", "circle", "access", "--windows-admin"],
+        NativeAccess::NeedsElevation => return Ok(out.text()),
+    };
+    let out = run(argv, None)?;
     if !out.success() {
         return Err(cmd_error("goway circle access", &out));
     }
@@ -581,7 +612,7 @@ impl<R: Runner> HostSystem<R> {
     /// by `fingerprint`), then install its access lines (`goway circle access`); returns the
     /// last command's output.
     pub fn join_circle(&self, welcome: &str, fingerprint: &str) -> SysResult<String> {
-        circle_join_steps(welcome, fingerprint, |argv, stdin| {
+        circle_join_steps(welcome, fingerprint, NativeAccess::User, |argv, stdin| {
             self.wsl_user_stdin(argv, stdin)
         })
     }
@@ -631,8 +662,9 @@ impl<R: Runner> HostSystem<R> {
         goway_exe: &Path,
         welcome: &str,
         fingerprint: &str,
+        access: NativeAccess,
     ) -> SysResult<String> {
-        circle_join_steps(welcome, fingerprint, |argv, stdin| {
+        circle_join_steps(welcome, fingerprint, access, |argv, stdin| {
             self.native_goway(goway_exe, argv, stdin)
         })
     }

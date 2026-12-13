@@ -6,7 +6,7 @@ use std::path::Path;
 use goway_journal::{Change, ResourceKind, System, SystemError};
 use goway_setup::host::{FirewallSpec, HyperVSpec, Keepalive, Scope, TaskSpec};
 use goway_setup::hostsys::{
-    Activation, HostSystem, Invocation, Output, Runner, goway_wrapper, is_wsl_path,
+    Activation, HostSystem, Invocation, NativeAccess, Output, Runner, goway_wrapper, is_wsl_path,
     parse_listening_ports, parse_sshd_ports,
 };
 use goway_setup::ps;
@@ -1204,7 +1204,7 @@ fn a_native_join_runs_join_then_access_and_stops_on_failure() {
         ("circle access", 0, "2 lines\n"),
     ]);
     let out = sys(&fake)
-        .native_join_circle(exe, "gww1.ABC", "SHA256:x")
+        .native_join_circle(exe, "gww1.ABC", "SHA256:x", NativeAccess::User)
         .unwrap();
     assert_eq!(out, "2 lines");
     let log = fake.log.borrow();
@@ -1218,10 +1218,41 @@ fn a_native_join_runs_join_then_access_and_stops_on_failure() {
     let bad = Fake::new(vec![("circle join", 1, "no\n")]);
     assert!(
         sys(&bad)
-            .native_join_circle(exe, "gww1.ABC", "SHA256:x")
+            .native_join_circle(exe, "gww1.ABC", "SHA256:x", NativeAccess::User)
             .is_err()
     );
     assert_eq!(bad.log.borrow().len(), 1);
+}
+
+// frob:tests crates/goway-setup/src/hostsys.rs::native_join_circle
+// frob:tests crates/goway-setup/src/hostsys.rs::NativeAccess
+#[test]
+fn an_administrator_login_gets_its_lines_in_the_administrators_file() {
+    let exe = Path::new("/bin/goway.exe");
+    assert_eq!(NativeAccess::choose(false, false), NativeAccess::User);
+    assert_eq!(NativeAccess::choose(false, true), NativeAccess::User);
+    assert_eq!(NativeAccess::choose(true, true), NativeAccess::Administrator);
+    assert_eq!(NativeAccess::choose(true, false), NativeAccess::NeedsElevation);
+
+    let fake = Fake::new(vec![
+        ("circle join", 0, "ok\n"),
+        ("circle access", 0, "2 lines\n"),
+    ]);
+    sys(&fake)
+        .native_join_circle(exe, "gww1.ABC", "SHA256:x", NativeAccess::Administrator)
+        .unwrap();
+    assert_eq!(
+        fake.log.borrow()[1].args,
+        ["circle", "access", "--windows-admin"]
+    );
+
+    // Without elevation the access step is left to an administrator PowerShell: the profile's
+    // authorized_keys, which sshd ignores for this account, is never written.
+    let fake = Fake::new(vec![("circle join", 0, "ok\n")]);
+    sys(&fake)
+        .native_join_circle(exe, "gww1.ABC", "SHA256:x", NativeAccess::NeedsElevation)
+        .unwrap();
+    assert_eq!(fake.log.borrow().len(), 1);
 }
 
 // frob:tests crates/goway-setup/src/hostsys.rs::goway_link_changes
@@ -1294,7 +1325,7 @@ mod native_end_to_end {
         let sys = HostSystem::with_runner("Ubuntu", ProcessRunner);
         assert_eq!(sys.native_circle_card(&exe).unwrap(), "gwc1.REAL");
         let out = sys
-            .native_join_circle(&exe, "gww1.ABC", "SHA256:x")
+            .native_join_circle(&exe, "gww1.ABC", "SHA256:x", NativeAccess::User)
             .unwrap();
         assert_eq!(out, "3 lines");
         let calls = std::fs::read_to_string(&log).unwrap();
@@ -1309,7 +1340,7 @@ mod native_end_to_end {
         );
         std::fs::write(&exe, "#!/bin/sh\nexit 3\n").unwrap();
         assert!(
-            sys.native_join_circle(&exe, "gww1.ABC", "SHA256:x")
+            sys.native_join_circle(&exe, "gww1.ABC", "SHA256:x", NativeAccess::User)
                 .is_err()
         );
     }
