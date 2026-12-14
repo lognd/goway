@@ -223,10 +223,7 @@ fn meminfo() -> (u64, u64) {
 /// The same figures on a Mac, read the way `remote.sh::mem_darwin` reads them.
 fn meminfo_mac() -> (u64, u64) {
     let out = |cmd: &str, args: &[&str]| {
-        let o = std::process::Command::new(cmd)
-            .args(args)
-            .output()
-            .unwrap();
+        let o = std::process::Command::new(cmd).args(args).output().unwrap();
         String::from_utf8(o.stdout).unwrap()
     };
     let sysctl = |key: &str| {
