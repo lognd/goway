@@ -1,1 +1,0 @@
-`goway circle pair-join` now finds the admin running `pair-host` by itself (a UDP broadcast carrying no identity), and `goway circle announce` and `goway circle discover` list goway machines on the local network.
