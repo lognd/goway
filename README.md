@@ -377,8 +377,8 @@ and installs it to `~/.local/bin`:
     curl -fsSL https://github.com/lognd/goway/releases/latest/download/install.sh | bash
 
 The installer and `goway uninstall` use only what macOS ships (bash 3.2 and
-the BSD tools). The maintainer has no Mac: the binaries are built, and the
-client tests and installer scripts are run, on GitHub's macOS runners only.
+the BSD tools). The maintainer has no Mac: the binaries are built on
+GitHub's macOS runners, and nothing is tested on macOS.
 Without the release, build from source with Rust (https://rustup.rs):
 
     cargo install --locked --git https://github.com/lognd/goway goway

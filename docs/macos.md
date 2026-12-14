@@ -1,7 +1,7 @@
 # A Mac as a helper
 
-Supported, untested by the maintainer (no such machine): the remote script
-runs in CI on a macOS runner only.
+Supported, but untested: the maintainer has no such machine and CI does not
+run on macOS. The release workflow only builds the macOS binaries.
 
 goway's remote script uses GNU tools. On a Mac it puts Homebrew's copies
 first on its own PATH (`/opt/homebrew` and `/usr/local`), so nothing about
@@ -23,11 +23,10 @@ What differs from Linux:
   no `/proc/self/fd`).
 - GPU, CPU-flag and KVM facts are not probed.
 
-The macOS CI job runs the whole suite on a Mac, repeated several times for
-the tests that start many helper calls at once, with no retries. Only the
-PowerShell contract tests (`remote_ps1`) are left out: a Mac has no
+No test runs on a Mac, so a change can break it unnoticed. The PowerShell
+contract tests (`remote_ps1`) cannot run there at all: a Mac has no
 PowerShell. Tests that assume Linux facts derive them from the host (`os`,
-the config directory), so they run here too.
+the config directory), so `cargo nextest run` is meant to work on a Mac too.
 
 Things a Mac helper needed that Linux did not:
 
@@ -58,7 +57,4 @@ Report anything else you hit.
 A hung test must not hold a runner for hours. `.config/nextest.toml` marks
 every test SLOW after 60 seconds and kills it after five of those periods
 (ten for the shard, CMake and footprint suites, which do real work). Every
-CI job also has a `timeout-minutes` limit. On macOS the test steps run
-`scripts/ci-ps-watch.sh` beside nextest: once a process has run for 45
-seconds it prints the process table and the open pipes of the goway, bash
-and nextest processes, so a stuck run leaves its evidence in the log.
+CI job also has a `timeout-minutes` limit.

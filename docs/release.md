@@ -48,10 +48,10 @@ archive from `uname`, verifies it with `sha256sum` or, on macOS, `shasum -a
 
 | Platform | Built | Tested |
 |---|---|---|
-| Linux x86_64, aarch64 | release workflow | `ci` workflow: fmt, clippy, the whole suite (and the helpers) |
-| macOS Apple Silicon | release workflow (`macos-15`) | `ci` `macos` job: client unit tests and the install script tests; never run by the maintainer on a real Mac |
+| Linux x86_64, aarch64 | release workflow | `ci` `rust` job (Linux): fmt, clippy, the whole suite (and the helpers) |
+| macOS Apple Silicon | release workflow (`macos-15`) | built only; never run by the maintainer on a real Mac |
 | macOS Intel | release workflow (`macos-15-intel`) | built only |
-| Windows x64 | release workflow | `ci` `windows` job |
+| Windows x64 | release workflow | `ci` `rust` job (Windows) |
 | Windows ARM64 | release workflow (`windows-11-arm`, native; `scripts/windows/build.sh --arch arm64`) | the release job checks the PE machine type and runs `--version` natively on the ARM runner |
 
 Only Linux can be a helper; macOS is a main laptop only.
