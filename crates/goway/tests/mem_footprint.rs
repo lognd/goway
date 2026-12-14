@@ -201,6 +201,9 @@ fn an_inflated_peak_ages_out_after_a_few_runs_and_gc_forgets_it() {
 
 /// `(MemTotal, MemAvailable)` of this machine (the fake helper) in bytes.
 fn meminfo() -> (u64, u64) {
+    if cfg!(target_os = "macos") {
+        return meminfo_mac();
+    }
     let text = std::fs::read_to_string("/proc/meminfo").unwrap();
     let kb = |key: &str| {
         text.lines()
@@ -215,6 +218,32 @@ fn meminfo() -> (u64, u64) {
             * 1024
     };
     (kb("MemTotal:"), kb("MemAvailable:"))
+}
+
+/// The same figures on a Mac, read the way `remote.sh::mem_darwin` reads them.
+fn meminfo_mac() -> (u64, u64) {
+    let out = |cmd: &str, args: &[&str]| {
+        let o = std::process::Command::new(cmd)
+            .args(args)
+            .output()
+            .unwrap();
+        String::from_utf8(o.stdout).unwrap()
+    };
+    let sysctl = |key: &str| {
+        out("/usr/sbin/sysctl", &["-n", key])
+            .trim()
+            .parse::<u64>()
+            .unwrap()
+    };
+    let stat = out("/usr/bin/vm_stat", &[]);
+    let pages: u64 = ["Pages free:", "Pages inactive:", "Pages speculative:"]
+        .iter()
+        .filter_map(|key| {
+            let l = stat.lines().find_map(|l| l.strip_prefix(key))?;
+            l.trim().trim_end_matches('.').parse::<u64>().ok()
+        })
+        .sum();
+    (sysctl("hw.memsize"), pages * sysctl("hw.pagesize"))
 }
 
 /// A fake `cargo` that says which job counts it was given, then holds some memory for a moment.

@@ -94,7 +94,7 @@ jobs:
             echo "$(brew --prefix)/opt/$d/libexec/gnubin" >> "$GITHUB_PATH"
           done
       - name: Test (whole workspace)
-        run: cargo nextest run --workspace --locked
+        run: cargo nextest run --workspace --locked --no-fail-fast
       - name: Real GoogleTest v1.15.2 and Catch2 v3.7.1 binaries are detected and sharded
         run: cargo nextest run -p goway --locked --run-ignored only -E 'test(real_googletest_and_catch2_binaries_are_detected_and_sharded_disjointly)'
   windows:
