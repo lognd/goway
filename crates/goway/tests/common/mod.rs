@@ -275,8 +275,11 @@ impl Drop for World {
 impl World {
     pub fn goway(&self, args: &[&str]) -> Command {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_goway"));
+        // remote.sh puts ~/.cargo/bin first when PATH lacks it (a Mac with Homebrew's rustup),
+        // which would hide a fake cargo: name it last.
+        let home = std::env::var("HOME").unwrap_or_default();
         let path = format!(
-            "{}:{}",
+            "{}:{}:{home}/.cargo/bin",
             self.bin.display(),
             std::env::var("PATH").unwrap_or_default()
         );

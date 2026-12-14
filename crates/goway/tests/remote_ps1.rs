@@ -354,6 +354,10 @@ fn ping_answers_and_an_unknown_verb_is_a_goway_failure() {
 }
 
 #[test]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = ".NET on macOS ignores HOME for the local data directory"
+)]
 fn an_uninstalled_script_asks_to_be_installed_and_then_runs() {
     let Some(ps) = pwsh() else { return };
     let dir = tempfile::tempdir().unwrap();
@@ -1374,6 +1378,10 @@ impl Host {
 // ---- facts -------------------------------------------------------------
 
 #[test]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "the Windows script reads /proc off Windows"
+)]
 fn probe_reports_the_facts_goway_schedules_with() {
     let h = host!();
     let out = h.ok(&["probe", &h.root(), "disk", "static"], b"");
@@ -1519,6 +1527,10 @@ fn build_fixture(dir: &Path, name: &str, markers: &[&str], body: &str) -> PathBu
 
 #[cfg(unix)]
 #[test]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "the Windows script detects nothing on macOS"
+)]
 fn shard_detection_reads_binaries_and_reruns_catch2_at_most_once() {
     if Command::new("cc").arg("--version").output().is_err() {
         return;
@@ -1697,6 +1709,10 @@ fn a_dry_run_lists_what_eviction_would_remove_and_removes_nothing() {
 // frob:ticket 01M4262XD6M7F91AA2VMVTNZHA
 // frob:tests crates/goway/src/remote.rs::SCRIPT_PS
 #[test]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "the Windows script reads /proc off Windows"
+)]
 fn the_automatic_gc_leaves_a_summary_and_probe_reports_the_budget() {
     let Some(h) = Host::new() else { return };
     budget_root(&h, &[("alpha", &[3000, 5000])]);
@@ -1744,6 +1760,10 @@ fn the_automatic_gc_leaves_a_summary_and_probe_reports_the_budget() {
 // frob:ticket 01M43AS3TM0HGV1Q866V4A27S6
 // frob:tests crates/goway/src/remote.rs::SCRIPT_PS
 #[test]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "the Windows script reads /proc off Windows"
+)]
 fn probe_reports_the_clock_and_asked_for_tools() {
     let Some(h) = Host::new() else { return };
     let out = h.ok(
@@ -1786,6 +1806,7 @@ fn work_with_job(h: &Host, id: &str) -> (PathBuf, std::process::Child) {
 // frob:tests crates/goway/src/remote.rs::SCRIPT_PS
 #[cfg(unix)]
 #[test]
+#[cfg_attr(target_os = "macos", ignore = "macOS has no setsid")]
 fn the_lifeline_stops_the_job_when_the_client_goes_away_and_spares_a_finished_run() {
     let Some(h) = Host::new() else { return };
     h.ok(&["manifest", &h.root(), "abc"], b"");
@@ -1816,6 +1837,7 @@ fn the_lifeline_stops_the_job_when_the_client_goes_away_and_spares_a_finished_ru
 // frob:tests crates/goway/src/remote.rs::SCRIPT_PS
 #[cfg(unix)]
 #[test]
+#[cfg_attr(target_os = "macos", ignore = "macOS has no setsid")]
 fn a_silent_client_stops_the_job_after_the_timeout_and_the_marker_says_why() {
     let Some(h) = Host::new() else { return };
     h.ok(&["manifest", &h.root(), "abc"], b"");

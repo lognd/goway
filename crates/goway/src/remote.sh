@@ -18,9 +18,11 @@ if [ "$(uname -s)" = Darwin ]; then
   # sysctl, vm_stat and perl live in system directories a caller's PATH may omit.
   PATH="$PATH:/usr/sbin:/sbin:/usr/bin:/bin"
   for brew in /opt/homebrew /usr/local; do
-    for d in "$brew"/opt/*/libexec/gnubin "$brew"/opt/util-linux/bin "$brew"/opt/util-linux/sbin "$brew"/opt/flock/bin "$brew/bin"; do
+    for d in "$brew"/opt/*/libexec/gnubin "$brew"/opt/util-linux/bin "$brew"/opt/util-linux/sbin "$brew"/opt/flock/bin; do
       [ -d "$d" ] && PATH="$d:$PATH"
     done
+    # The GNU tools there are g-prefixed: a PATH that has it keeps its own order.
+    case ":$PATH:" in *":$brew/bin:"*) ;; *) [ -d "$brew/bin" ] && PATH="$brew/bin:$PATH" ;; esac
   done
   export PATH
   # Without util-linux's setsid, perl (always on macOS) starts a new session.
