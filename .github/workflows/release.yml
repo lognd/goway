@@ -89,7 +89,9 @@ jobs:
       - name: GNU tools the remote script and its tests need, first on PATH
         shell: bash
         run: |
-          brew install coreutils findutils gnu-sed gnu-tar grep util-linux flock
+          # The Intel runner builds some of these from ftp.gnu.org, which times out now and then.
+          brew install coreutils findutils gnu-sed gnu-tar grep util-linux flock ||
+            { sleep 60; brew install coreutils findutils gnu-sed gnu-tar grep util-linux flock; }
           for d in coreutils findutils gnu-sed gnu-tar grep; do
             echo "$(brew --prefix)/opt/$d/libexec/gnubin" >> "$GITHUB_PATH"
           done
