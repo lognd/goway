@@ -900,10 +900,17 @@ fn the_journaled_goway_wrapper_is_accepted_by_the_elevated_uninstall() {
     let old = legacy_goway_wrapper(&target);
     assert!(check(wrapper.clone(), None, link));
     assert!(check(old.clone(), None, link), "a journal from 0.2.x");
-    assert!(check(wrapper.clone(), Some(old), link), "an upgraded wrapper");
+    assert!(
+        check(wrapper.clone(), Some(old), link),
+        "an upgraded wrapper"
+    );
     assert!(!check(wrapper.clone(), None, "/etc/passwd"));
     assert!(!check(goway_wrapper("/tmp/evil"), None, link));
-    assert!(!check(goway_wrapper(&format!("/tmp/../{target}")), None, link));
+    assert!(!check(
+        goway_wrapper(&format!("/tmp/../{target}")),
+        None,
+        link
+    ));
     assert!(!check("#!/bin/sh\nrm -rf /\n".into(), None, link));
     assert!(!check(wrapper, Some("#!/bin/sh\nrm -rf /\n".into()), link));
 }

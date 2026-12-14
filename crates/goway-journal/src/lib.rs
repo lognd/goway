@@ -18,6 +18,10 @@ mod plan;
 mod psquote;
 mod system;
 
+/// The port goway uses on a local network: TCP for a pairing listener, UDP for the broadcast
+/// that announces one. Firewall rules open exactly this port.
+pub const LAN_PORT: u16 = 47811;
+
 pub use apply::{RevertReport, apply, apply_with, revert};
 pub use change::{ActionKind, Change, ListPosition, RegValue, ResourceKind};
 pub use digest::sha256_hex;

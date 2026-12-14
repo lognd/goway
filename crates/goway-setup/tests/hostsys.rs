@@ -4,11 +4,12 @@ use std::cell::RefCell;
 use std::path::Path;
 
 use goway_journal::{Change, ResourceKind, System, SystemError};
-use goway_setup::host::{FirewallSpec, HyperVSpec, Keepalive, Scope, TaskSpec};
+use goway_setup::host::{self, FirewallSpec, HostSettings, HyperVSpec, Keepalive, Scope, TaskSpec};
 use goway_setup::hostsys::{
     Activation, HostSystem, Invocation, NativeAccess, Output, Runner, goway_wrapper, is_wsl_path,
     parse_listening_ports, parse_sshd_ports,
 };
+use goway_setup::layout::Layout;
 use goway_setup::ps;
 use goway_setup::sysapi::{Tool, tool_path};
 
@@ -162,6 +163,7 @@ fn scripts_name_the_right_cmdlets_and_quote_their_values() {
         "it's",
         &FirewallSpec {
             port: 2299,
+            protocol: None,
             description: "d".into(),
             scope: Scope::new(&[]),
         },
@@ -420,6 +422,7 @@ fn windows_resources_run_the_matching_powershell_and_report_failures() {
     assert!(s.resource_exists(ResourceKind::FirewallRule, "r").unwrap());
     let spec = serde_json::to_string(&FirewallSpec {
         port: 2299,
+        protocol: None,
         description: "d".into(),
         scope: Scope::new(&[]),
     })
@@ -914,6 +917,7 @@ fn system_tools_are_started_by_the_expected_path() {
 fn firewall_rules_are_scoped_to_local_networks_and_never_open_to_everyone() {
     let spec = |scope| FirewallSpec {
         port: 2299,
+        protocol: None,
         description: "d".into(),
         scope,
     };
@@ -1163,7 +1167,12 @@ fn circle_commands_never_run_through_the_windows_goway_in_the_distro() {
     let probe = log[0].args.join(" ");
     assert!(probe.contains("/mnt/*|*.exe") && probe.contains(".local/bin/goway"));
     let script = goway_wrapper("/mnt/c/goway.exe");
-    for command in ["circle card", "circle join", "circle access", "circle pair-join"] {
+    for command in [
+        "circle card",
+        "circle join",
+        "circle access",
+        "circle pair-join",
+    ] {
         assert!(script.contains(command), "{command} is refused");
     }
     assert!(script.ends_with("exec '/mnt/c/goway.exe' \"$@\"\n"));
@@ -1259,8 +1268,14 @@ fn an_administrator_login_gets_its_lines_in_the_administrators_file() {
     let exe = Path::new("/bin/goway.exe");
     assert_eq!(NativeAccess::choose(false, false), NativeAccess::User);
     assert_eq!(NativeAccess::choose(false, true), NativeAccess::User);
-    assert_eq!(NativeAccess::choose(true, true), NativeAccess::Administrator);
-    assert_eq!(NativeAccess::choose(true, false), NativeAccess::NeedsElevation);
+    assert_eq!(
+        NativeAccess::choose(true, true),
+        NativeAccess::Administrator
+    );
+    assert_eq!(
+        NativeAccess::choose(true, false),
+        NativeAccess::NeedsElevation
+    );
 
     let fake = Fake::new(vec![
         ("circle join", 0, "ok\n"),
@@ -1379,6 +1394,37 @@ mod native_end_to_end {
         assert!(
             sys.native_join_circle(&exe, "gww1.ABC", "SHA256:x", NativeAccess::User)
                 .is_err()
+        );
+    }
+}
+
+// frob:tests crates/goway-setup/src/host.rs::lan_pairing_changes
+// frob:ticket 01M9RD4E28CPPET0QN55Y7ZMJ8
+#[test]
+fn lan_pairing_rules_are_private_local_subnet_and_uninstallable() {
+    let layout = Layout::new(Path::new("/Local"), Path::new("/ProgramData"), "goway").unwrap();
+    let settings = HostSettings {
+        allow_from: vec!["100.64.0.0/10".to_owned()],
+        ..HostSettings::default()
+    };
+    let changes = host::lan_pairing_changes("goway");
+    let allowed = host::expected_changes(&layout, &settings, Path::new("/home"));
+    let mut scripts = Vec::new();
+    for change in &changes {
+        assert!(allowed.contains(change), "uninstall must accept {change:?}");
+        let Change::EnsureResource { name, spec, .. } = change else {
+            panic!("not a resource: {change:?}");
+        };
+        let spec: FirewallSpec = serde_json::from_str(spec).unwrap();
+        scripts.push(ps::firewall_create(name, &spec));
+    }
+    for (script, protocol) in scripts.iter().zip(["TCP", "UDP"]) {
+        // --allow-from widens ssh, never pairing.
+        assert!(
+            script.contains(&format!(
+                "-Protocol {protocol} -LocalPort 47811 -Profile 'Private' -RemoteAddress 'LocalSubnet' -Enabled True"
+            )),
+            "{script}"
         );
     }
 }

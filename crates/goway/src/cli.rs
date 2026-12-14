@@ -417,6 +417,12 @@ pub enum CircleCommand {
     PairHost(CirclePairHostArgs),
     /// Join a circle from an admin that is running `pair-host` on the local network.
     PairJoin(CirclePairJoinArgs),
+    /// Tell the local network this goway machine is here, for a limited time.
+    Announce(CircleAnnounceArgs),
+    /// List the goway machines announcing on the local network.
+    Discover(CircleDiscoverArgs),
+    /// Print (or with --apply, run) the firewall rules LAN pairing and discovery need.
+    Firewall(CircleFirewallArgs),
     /// Show the members of the circle.
     List(CircleSelect),
     /// Remove a member for good (admin only).
@@ -650,9 +656,15 @@ pub struct CircleJoinArgs {
 /// Arguments of `goway circle pair-host`.
 #[derive(Debug, Args)]
 pub struct CirclePairHostArgs {
-    /// Port to listen on (default: a free one, printed).
-    #[arg(long, default_value_t = 0)]
-    pub port: u16,
+    /// Port to listen on (default: 47811, or a free one when that is taken; 0 for any free one).
+    #[arg(long)]
+    pub port: Option<u16>,
+    /// Do not announce this pairing on the local network.
+    #[arg(long)]
+    pub no_announce: bool,
+    /// Also send this name in the announcement (default: no name).
+    #[arg(long, value_name = "NAME", value_parser = announced_name, conflicts_with = "no_announce")]
+    pub announce_name: Option<String>,
     /// Address to listen on; a LAN address keeps the listener off other networks.
     #[arg(long, default_value = "0.0.0.0")]
     pub bind: String,
@@ -673,8 +685,9 @@ pub struct CirclePairHostArgs {
 /// Arguments of `goway circle pair-join`.
 #[derive(Debug, Args)]
 pub struct CirclePairJoinArgs {
-    /// Address and port the admin printed, such as 192.168.1.20:41234.
-    pub address: String,
+    /// Address and port the admin printed, such as 192.168.1.20:47811 (default: find the admin
+    /// that is announcing on this network).
+    pub address: Option<String>,
     /// Roles to ask for: lead, helper or both.
     #[arg(long, default_value = "both", value_parser = ["lead", "helper", "both"])]
     pub role: String,
@@ -687,6 +700,49 @@ pub struct CirclePairJoinArgs {
     /// Remember the admin's address as a hint for the goway host with this name.
     #[arg(long, value_parser = circle_label)]
     pub peer: Option<String>,
+}
+
+/// Arguments of `goway circle announce`.
+#[derive(Debug, Args)]
+pub struct CircleAnnounceArgs {
+    /// Seconds to keep announcing.
+    #[arg(long = "for", value_name = "SECONDS", default_value_t = 300,
+          value_parser = clap::value_parser!(u64).range(1..=3600))]
+    pub seconds: u64,
+    /// Also send this name (default: no name).
+    #[arg(long, value_parser = announced_name)]
+    pub name: Option<String>,
+}
+
+/// Arguments of `goway circle discover`.
+#[derive(Debug, Args)]
+pub struct CircleDiscoverArgs {
+    /// Seconds to listen.
+    #[arg(long, value_name = "SECONDS", default_value_t = 4,
+          value_parser = clap::value_parser!(u64).range(1..=30))]
+    pub wait: u64,
+}
+
+/// Arguments of `goway circle firewall`.
+#[derive(Debug, Args)]
+pub struct CircleFirewallArgs {
+    /// Run the commands (Linux and macOS; asks for your sudo password) instead of printing them.
+    #[arg(long)]
+    pub apply: bool,
+    /// The commands that take the rules away again.
+    #[arg(long)]
+    pub remove: bool,
+    /// The network to admit, such as 192.168.1.0/24 (default: this machine's, when detected).
+    #[arg(long, value_name = "CIDR")]
+    pub from: Option<String>,
+}
+
+fn announced_name(text: &str) -> Result<String, String> {
+    if goway_circle::valid_announced_name(text) {
+        Ok(text.to_owned())
+    } else {
+        Err("use at most 32 letters, digits, `.`, `_` or `-`".to_owned())
+    }
 }
 
 /// Arguments of `goway circle revoke`.

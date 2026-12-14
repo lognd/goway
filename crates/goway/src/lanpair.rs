@@ -1,6 +1,7 @@
 //! `goway circle pair-host` / `pair-join`: admit a machine over the local network.
 //!
-//! The admin listens briefly on a TCP port and prints its address; the new machine connects.
+//! The admin listens briefly on a TCP port and announces it by UDP broadcast (an untrusted hint,
+//! see `docs/threat-model-discovery.md`) and prints its address; the new machine connects.
 //! The admin's screen shows an eight-digit one-time code that the person on the new
 //! machine types (see `goway_circle::lan`, a `CPace` exchange). Only when the codes match and the
 //! admin has approved the card does the admin admit it and send the welcome.
@@ -8,15 +9,21 @@
 //! resolve hints: the pinned host key is still verified before any hint is trusted.
 
 use std::io::BufReader;
-use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use goway_circle::{
-    Card, LanError, ListenGuard, Refusal, new_code, normalize_code, run_guest, run_host,
+    ANNOUNCE_INTERVAL, Announcement, Card, Findings, Found, LanError, ListenGuard, Offer, Refusal,
+    new_code, normalize_code, run_guest, run_host,
 };
+use goway_journal::LAN_PORT;
 
 use crate::circle::{self, JoinOut};
-use crate::cli::{CircleAdmitArgs, CircleCardArgs, CirclePairHostArgs, CirclePairJoinArgs};
+use crate::cli::{
+    CircleAdmitArgs, CircleAnnounceArgs, CircleCardArgs, CircleDiscoverArgs, CirclePairHostArgs,
+    CirclePairJoinArgs,
+};
 use crate::error::{Error, Result};
 use crate::paths::Paths;
 use crate::render::{self, Renderer};
@@ -30,6 +37,8 @@ const SESSION_IO_TIMEOUT: Duration = Duration::from_secs(180);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// How often the idle listener checks its guard.
 const POLL: Duration = Duration::from_millis(100);
+/// How long `pair-join` without an address listens for an announcement.
+const DISCOVER_WINDOW: Duration = Duration::from_secs(4);
 
 /// What a finished host session produced.
 #[derive(Debug)]
@@ -157,11 +166,166 @@ fn session(
     Ok(out.card)
 }
 
+/// Bind the pairing listener: the port asked for, else `preferred` (the one the firewall rules
+/// open), else any free port. The flag says the preferred port was taken.
+fn bind_pairing(bind: &str, port: Option<u16>, preferred: u16) -> Result<(TcpListener, bool)> {
+    match port {
+        Some(port) => Ok((bind_listener(bind, port)?, false)),
+        None => match bind_listener(bind, preferred) {
+            Ok(listener) => Ok((listener, false)),
+            Err(e) => {
+                tracing::warn!(error = %e, "preferred pairing port unavailable");
+                Ok((bind_listener(bind, 0)?, true))
+            }
+        },
+    }
+}
+
+/// The address an announcement is sent from: the one listened on when specific, else the
+/// LAN address. `None` for loopback, where nothing may be announced.
+fn announce_source(bind: &str, lan: Option<IpAddr>) -> Option<IpAddr> {
+    let any = IpAddr::V4(Ipv4Addr::UNSPECIFIED);
+    match bind.parse::<IpAddr>() {
+        Ok(ip) if ip.is_loopback() => None,
+        Ok(ip) if ip.is_unspecified() => Some(lan.unwrap_or(any)),
+        // A broadcast is IPv4 only.
+        Ok(ip) => ip.is_ipv4().then_some(ip),
+        Err(_) => None,
+    }
+}
+
+/// What `pair-host` announces and from where, or `None` when it must stay silent.
+fn pairing_announcement(
+    args: &CirclePairHostArgs,
+    port: u16,
+    lan: Option<IpAddr>,
+) -> Option<(IpAddr, Announcement)> {
+    if args.no_announce {
+        return None;
+    }
+    let source = announce_source(&args.bind, lan)?;
+    let announcement = Announcement::new(Offer::Pair, port, args.announce_name.clone())?;
+    Some((source, announcement))
+}
+
+/// A send-only socket for broadcasting from `source`.
+fn broadcaster(source: IpAddr) -> std::io::Result<UdpSocket> {
+    let socket = UdpSocket::bind((source, 0))?;
+    socket.set_broadcast(true)?;
+    Ok(socket)
+}
+
+/// Where announcements go: the local network only (limited broadcast is never routed).
+fn broadcast_to() -> [SocketAddr; 1] {
+    [SocketAddr::new(IpAddr::V4(Ipv4Addr::BROADCAST), LAN_PORT)]
+}
+
+/// Listen for announcements on the discovery port.
+fn hear(window: Duration) -> Result<Findings> {
+    UdpSocket::bind((Ipv4Addr::UNSPECIFIED, LAN_PORT))
+        .and_then(|socket| goway_circle::listen(&socket, window))
+        .map_err(|e| Error::Usage(format!("cannot listen on UDP port {LAN_PORT}: {e}")))
+}
+
+fn describe(found: &Found) -> String {
+    let what = match found.kind {
+        Offer::Pair => "pairing",
+        Offer::Here => "here",
+    };
+    match &found.name {
+        Some(name) => format!("{}  {what}  says it is `{name}`", found.address),
+        None => format!("{}  {what}", found.address),
+    }
+}
+
+/// The pairing address to dial from what was heard. A single announcer is used; with several (or
+/// a cut-off list) `pick` must name one by index, and nothing is ever chosen for the person.
+fn choose(
+    findings: &Findings,
+    pick: impl FnOnce(&[&Found]) -> Option<usize>,
+) -> Result<SocketAddr> {
+    let pairing: Vec<&Found> = findings
+        .found
+        .iter()
+        .filter(|f| f.kind == Offer::Pair)
+        .collect();
+    match pairing.as_slice() {
+        [] => Err(Error::Usage(format!(
+            "no pairing was announced on this network; check `goway circle pair-host` is running \
+             and its firewall allows UDP and TCP port {LAN_PORT} (`goway circle firewall`), or \
+             give its address: `goway circle pair-join ADDRESS:PORT`"
+        ))),
+        [only] if !findings.truncated => Ok(only.address),
+        several => pick(several)
+            .and_then(|i| several.get(i))
+            .map(|f| f.address)
+            .ok_or_else(|| {
+                let list: Vec<String> = several.iter().map(|f| describe(f)).collect();
+                Error::Usage(format!(
+                    "several machines announce a pairing; give the right one as \
+                     `goway circle pair-join ADDRESS:PORT`:\n  {}",
+                    list.join("\n  ")
+                ))
+            }),
+    }
+}
+
+/// Ask which of the announced pairings to use.
+fn ask_which(renderer: Renderer, found: &[&Found]) -> Option<usize> {
+    renderer
+        .warn("more than one machine announces a pairing; check the address on the admin's screen");
+    for (i, f) in found.iter().enumerate() {
+        renderer.line(format!("  {}) {}", i + 1, describe(f)));
+    }
+    let line = render::ask("which one? (number): ")?;
+    line.trim().parse::<usize>().ok()?.checked_sub(1)
+}
+
+/// `goway circle announce`.
+pub fn announce_cli(renderer: Renderer, args: &CircleAnnounceArgs) -> Result<()> {
+    let source = detect_lan_ip(probe_lan_ip).unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+    let announcement = Announcement::new(Offer::Here, 0, args.name.clone())
+        .ok_or_else(|| Error::Usage("that name cannot be announced".into()))?;
+    let socket = broadcaster(source)
+        .map_err(|e| Error::Usage(format!("cannot broadcast from {source}: {e}")))?;
+    renderer.headline(format!(
+        "announcing for {} s; press Ctrl-C to stop",
+        args.seconds
+    ));
+    goway_circle::announce(
+        &socket,
+        &broadcast_to(),
+        &announcement,
+        ANNOUNCE_INTERVAL,
+        Duration::from_secs(args.seconds),
+        &AtomicBool::new(false),
+    );
+    Ok(())
+}
+
+/// `goway circle discover`.
+pub fn discover_cli(renderer: Renderer, args: &CircleDiscoverArgs) -> Result<()> {
+    let findings = hear(Duration::from_secs(args.wait))?;
+    if findings.found.is_empty() {
+        renderer.warn("no goway machine announced itself on this network");
+        return Ok(());
+    }
+    for f in &findings.found {
+        renderer.line(describe(f));
+    }
+    if findings.truncated {
+        renderer.warn("more machines announced than are listed");
+    }
+    renderer.note("anyone on the network can announce anything; pairing still needs the code");
+    Ok(())
+}
+
 /// Connect to `address`, pair using the `code` shown on the admin machine, and join the circle.
 pub fn pair_join(
     paths: &Paths,
     renderer: Renderer,
     args: &CirclePairJoinArgs,
+    address: &str,
     code: &str,
 ) -> Result<(JoinOut, SocketAddr)> {
     let card = circle::make_card(
@@ -174,12 +338,11 @@ pub fn pair_join(
             qr: false,
         },
     )?;
-    let addr = args
-        .address
+    let addr = address
         .to_socket_addrs()
         .ok()
         .and_then(|mut a| a.next())
-        .ok_or_else(|| Error::Usage(format!("`{}` is not an address:port", args.address)))?;
+        .ok_or_else(|| Error::Usage(format!("`{address}` is not an address:port")))?;
     let stream = TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT)
         .map_err(|e| Error::Usage(format!("cannot reach {addr}: {e}")))?;
     timed(&stream, SESSION_IO_TIMEOUT).map_err(|e| Error::Usage(e.to_string()))?;
@@ -265,6 +428,11 @@ fn detect_lan_ip(probe: impl FnOnce() -> std::io::Result<IpAddr>) -> Option<IpAd
     }
 }
 
+/// This machine's address on the local network, when one can be told apart.
+pub(crate) fn lan_ip() -> Option<IpAddr> {
+    detect_lan_ip(probe_lan_ip)
+}
+
 /// Format `host` and `port` as a dialable `host:port`, bracketing bare IPv6.
 fn join_host_port(host: &str, port: u16) -> String {
     if host.contains(':') && !host.starts_with('[') {
@@ -302,14 +470,20 @@ fn qr_rows(text: &str) -> Result<Vec<String>> {
 
 /// `goway circle pair-host`.
 pub fn pair_host_cli(paths: &Paths, renderer: Renderer, args: &CirclePairHostArgs) -> Result<()> {
-    let listener = bind_listener(&args.bind, args.port)?;
+    let (listener, fell_back) = bind_pairing(&args.bind, args.port, LAN_PORT)?;
+    if fell_back {
+        renderer.warn(format!(
+            "port {LAN_PORT} is taken; using another one, which the goway firewall rules do not open"
+        ));
+    }
     let local = listener
         .local_addr()
         .map_err(|e| Error::Usage(e.to_string()))?;
     renderer.headline(format!("waiting {} min for a new machine", args.wait));
+    let lan = lan_ip();
     let addr = advertised(args, local.port()).or_else(|| {
         if args.qr {
-            detect_lan_ip(probe_lan_ip).map(|ip| join_host_port(&ip.to_string(), local.port()))
+            lan.map(|ip| join_host_port(&ip.to_string(), local.port()))
         } else {
             None
         }
@@ -335,15 +509,47 @@ pub fn pair_host_cli(paths: &Paths, renderer: Renderer, args: &CirclePairHostArg
     }
     let code = new_code().map_err(lan_error)?;
     renderer.headline(format!("one-time pairing code: {code}"));
-    let peer = serve(
-        paths,
-        renderer,
-        &listener,
-        args.wait * 60,
-        &code,
-        args.circle.as_deref(),
-        &mut |card| approve(renderer, card),
-    )?;
+    let ttl = args.wait * 60;
+    let announcement = pairing_announcement(args, local.port(), lan).and_then(|(source, a)| {
+        match broadcaster(source) {
+            Ok(socket) => Some((socket, a)),
+            Err(e) => {
+                renderer.warn(format!("not announcing on the network: {e}"));
+                None
+            }
+        }
+    });
+    if announcement.is_some() {
+        renderer
+            .note("announcing on this network: `goway circle pair-join` alone finds this machine");
+    }
+    let stop = AtomicBool::new(false);
+    let peer = std::thread::scope(|scope| {
+        if let Some((socket, a)) = &announcement {
+            let stop = &stop;
+            scope.spawn(move || {
+                goway_circle::announce(
+                    socket,
+                    &broadcast_to(),
+                    a,
+                    ANNOUNCE_INTERVAL,
+                    Duration::from_secs(ttl),
+                    stop,
+                )
+            });
+        }
+        let peer = serve(
+            paths,
+            renderer,
+            &listener,
+            ttl,
+            &code,
+            args.circle.as_deref(),
+            &mut |card| approve(renderer, card),
+        );
+        stop.store(true, Ordering::Relaxed);
+        peer
+    })?;
     renderer.ok(format!("admitted `{}`", peer.card.name));
     remember_hint(paths, &peer.card.name, peer.address);
     Ok(())
@@ -351,10 +557,19 @@ pub fn pair_host_cli(paths: &Paths, renderer: Renderer, args: &CirclePairHostArg
 
 /// `goway circle pair-join`.
 pub fn pair_join_cli(paths: &Paths, renderer: Renderer, args: &CirclePairJoinArgs) -> Result<()> {
+    let address = if let Some(address) = &args.address {
+        address.clone()
+    } else {
+        renderer.note("looking for a pairing on this network");
+        let findings = hear(DISCOVER_WINDOW)?;
+        let found = choose(&findings, |list| ask_which(renderer, list))?;
+        renderer.note(format!("found a pairing at {found}"));
+        found.to_string()
+    };
     let code = ask_code(renderer).ok_or_else(|| {
         Error::Usage("no valid pairing code was entered; nothing was changed".into())
     })?;
-    let (out, addr) = pair_join(paths, renderer, args, &code)?;
+    let (out, addr) = pair_join(paths, renderer, args, &address, &code)?;
     renderer.ok(format!(
         "joined circle {} ({} members)",
         out.id, out.members
@@ -432,7 +647,9 @@ mod tests {
     #[test]
     fn advertised_prefers_flag_then_specific_bind() {
         let mk = |bind: &str, adv: Option<&str>| CirclePairHostArgs {
-            port: 0,
+            port: Some(0),
+            no_announce: false,
+            announce_name: None,
             bind: bind.to_owned(),
             wait: 5,
             circle: None,
@@ -468,7 +685,7 @@ mod tests {
 
     fn join_args(addr: SocketAddr) -> CirclePairJoinArgs {
         CirclePairJoinArgs {
-            address: addr.to_string(),
+            address: Some(addr.to_string()),
             role: "helper".into(),
             name: Some("newbox".into()),
             host_fp: Some("SHA256:abc".into()),
@@ -531,7 +748,15 @@ mod tests {
                     &mut |_| host_says,
                 )
             });
-            let guest = sc.spawn(|| pair_join(&rig.joiner, quiet(), &join_args(addr), guest_code));
+            let guest = sc.spawn(|| {
+                pair_join(
+                    &rig.joiner,
+                    quiet(),
+                    &join_args(addr),
+                    &addr.to_string(),
+                    guest_code,
+                )
+            });
             (host.join().unwrap(), guest.join().unwrap())
         })
     }
@@ -611,6 +836,115 @@ mod tests {
             &mut |_| true,
         );
         assert!(r.is_err());
+    }
+
+    fn heard(ports: &[u16]) -> Findings {
+        let mut findings = Findings::default();
+        for port in ports {
+            let a = Announcement::new(Offer::Pair, *port, None).unwrap();
+            findings.record("127.0.0.1".parse().unwrap(), &a.encode());
+        }
+        findings
+    }
+
+    // frob:tests crates/goway/src/lanpair.rs::choose
+    #[test]
+    fn several_announcers_are_never_picked_silently() {
+        assert_eq!(choose(&heard(&[5]), |_| None).unwrap().port(), 5);
+        let two = heard(&[5, 6]);
+        let text = choose(&two, |_| None).unwrap_err().to_string();
+        assert!(
+            text.contains("127.0.0.1:5") && text.contains("127.0.0.1:6"),
+            "{text}"
+        );
+        assert_eq!(choose(&two, |_| Some(1)).unwrap().port(), 6);
+        assert!(choose(&two, |_| Some(2)).is_err());
+        let mut cut_off = heard(&[5]);
+        cut_off.truncated = true;
+        assert!(
+            choose(&cut_off, |_| None).is_err(),
+            "a cut-off list is not trusted"
+        );
+        assert!(choose(&heard(&[]), |_| Some(0)).is_err());
+    }
+
+    // frob:tests crates/goway/src/lanpair.rs::choose
+    #[test]
+    fn a_rogue_announcer_without_the_code_gets_nothing() {
+        let rig = rig();
+        let port = rig.listener.local_addr().unwrap().port();
+        let addr = choose(&heard(&[port]), |_| None).unwrap();
+        // The listener behind the announcement does not know the code the person reads.
+        let (host, guest) = std::thread::scope(|sc| {
+            let host = sc.spawn(|| {
+                serve(
+                    &rig.admin,
+                    quiet(),
+                    &rig.listener,
+                    2,
+                    "0000 0000",
+                    None,
+                    &mut |_| true,
+                )
+            });
+            let guest = sc.spawn(|| {
+                pair_join(
+                    &rig.joiner,
+                    quiet(),
+                    &join_args(addr),
+                    &addr.to_string(),
+                    "1234 5678",
+                )
+            });
+            (host.join().unwrap(), guest.join().unwrap())
+        });
+        assert!(host.is_err() && guest.is_err());
+        assert_eq!(members(&rig.joiner), None);
+    }
+
+    // frob:tests crates/goway/src/lanpair.rs::pairing_announcement
+    // frob:tests crates/goway/src/lanpair.rs::announce_source
+    #[test]
+    fn a_loopback_or_opted_out_host_does_not_announce() {
+        let lan: IpAddr = "192.168.1.7".parse().unwrap();
+        let mut args = CirclePairHostArgs {
+            port: None,
+            no_announce: false,
+            announce_name: None,
+            bind: "0.0.0.0".into(),
+            wait: 5,
+            circle: None,
+            advertise: None,
+            qr: false,
+        };
+        let (source, a) = pairing_announcement(&args, 9, Some(lan)).unwrap();
+        assert_eq!((source, a.port, a.name), (lan, 9, None));
+        for silent in ["127.0.0.1", "::1", "fe80::1", "not-an-address"] {
+            args.bind = silent.into();
+            assert!(
+                pairing_announcement(&args, 9, Some(lan)).is_none(),
+                "{silent}"
+            );
+        }
+        args.bind = "10.0.0.3".into();
+        assert_eq!(
+            pairing_announcement(&args, 9, Some(lan)).unwrap().0,
+            "10.0.0.3".parse::<IpAddr>().unwrap(),
+            "only from the network listened on"
+        );
+        args.no_announce = true;
+        assert!(pairing_announcement(&args, 9, Some(lan)).is_none());
+    }
+
+    // frob:tests crates/goway/src/lanpair.rs::bind_pairing
+    #[test]
+    fn a_taken_pairing_port_falls_back_to_a_free_one() {
+        let taken = bind_listener("127.0.0.1", 0).unwrap();
+        let port = taken.local_addr().unwrap().port();
+        let (other, fell_back) = bind_pairing("127.0.0.1", None, port).unwrap();
+        assert!(fell_back);
+        assert_ne!(other.local_addr().unwrap().port(), port);
+        assert!(bind_pairing("127.0.0.1", Some(port), port).is_err());
     }
 
     // frob:tests crates/goway/src/lanpair.rs::remember_hint

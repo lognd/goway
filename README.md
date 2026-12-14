@@ -452,8 +452,10 @@ do not set up every main laptop against every helper by hand.
 - `goway circle card` (on a new machine) prints a card; `goway circle
   admit` (on an admin) turns it into a welcome; `goway circle join`
   (on the new machine) uses the welcome.
-- `goway circle pair-host` and `goway circle pair-join ADDR:PORT` do the
-  same over the LAN, with a one-time code (CPace) typed on the new machine.
+- `goway circle pair-host` and `goway circle pair-join` do the same over
+  the LAN, with a one-time code (CPace) typed on the new machine. The new
+  machine finds the admin itself; if a firewall is in the way,
+  `goway circle firewall` says what to run.
 - `goway circle list`, `roles`, `access`, `cert`, `pin` and `revoke`
   show and change who may do what.
 

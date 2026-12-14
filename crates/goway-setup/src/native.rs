@@ -456,6 +456,7 @@ pub fn native_plan(layout: &Layout, params: &NativeParams, facts: &NativeFacts) 
         firewall_rule_name(profile),
         &FirewallSpec {
             port: NATIVE_PORT,
+            protocol: None,
             description: format!("OpenSSH Server; {note}"),
             scope,
         },

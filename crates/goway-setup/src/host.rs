@@ -7,7 +7,7 @@
 
 use std::path::PathBuf;
 
-use goway_journal::{Change, Entry, Journal, Prior, RegValue, ResourceKind};
+use goway_journal::{Change, Entry, Journal, LAN_PORT, Prior, RegValue, ResourceKind};
 use serde::{Deserialize, Serialize};
 
 use crate::entry::host_uninstall_values;
@@ -374,8 +374,11 @@ impl Scope {
 /// Spec of a Windows Defender Firewall rule resource (JSON in `Change::EnsureResource::spec`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FirewallSpec {
-    /// Inbound TCP port to allow.
+    /// Inbound port to allow.
     pub port: u16,
+    /// `UDP` for a UDP rule; absent means TCP (and is how older journals read and write).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protocol: Option<String>,
     /// Free-text description stored on the rule.
     pub description: String,
     /// Profiles and remote addresses the rule is limited to.
@@ -582,6 +585,27 @@ pub(crate) fn resource(kind: ResourceKind, name: String, spec: &impl Serialize) 
     }
 }
 
+/// The firewall rules `install --host --lan-pairing` adds for `goway circle pair-host` (TCP) and
+/// for finding it (UDP broadcast): the Private profile and the local subnet only, whatever
+/// `--allow-from` says.
+pub fn lan_pairing_changes(profile: &str) -> [Change; 2] {
+    ["TCP", "UDP"].map(|protocol| {
+        resource(
+            ResourceKind::FirewallRule,
+            format!("{}goway LAN pairing {protocol} {LAN_PORT}", prefix(profile)),
+            &FirewallSpec {
+                port: LAN_PORT,
+                protocol: (protocol == "UDP").then(|| protocol.to_owned()),
+                description: format!("goway circle pairing; goway-setup profile {profile}"),
+                scope: Scope {
+                    profiles: Some("Private".to_owned()),
+                    remote_addresses: vec![LOCAL_SUBNET.to_owned()],
+                },
+            },
+        )
+    })
+}
+
 /// The changes of the host component, in application order (reverted in the opposite order).
 ///
 /// Windows side: the machine-wide Add/Remove Programs entry that uninstalls the host from its
@@ -622,6 +646,7 @@ pub fn host_plan(layout: &Layout, params: &HostParams, facts: &HostFacts) -> Vec
         firewall_rule_name(profile, port),
         &FirewallSpec {
             port,
+            protocol: None,
             description: format!("WSL sshd; {note}"),
             scope: Scope::new(&params.allow_from),
         },
@@ -969,10 +994,14 @@ pub fn expected_changes(
     settings: &HostSettings,
     home: &std::path::Path,
 ) -> Vec<Change> {
+    // The pairing rules are optional and independent of every other setting.
+    let pairing = lan_pairing_changes(&layout.profile);
     if let Some(native) = &settings.native {
-        return crate::native::expected_changes(layout, &settings.allow_from, native);
+        let mut all = crate::native::expected_changes(layout, &settings.allow_from, native);
+        all.extend(pairing);
+        return all;
     }
-    let mut all: Vec<Change> = Vec::new();
+    let mut all: Vec<Change> = pairing.to_vec();
     // Only the mode the install recorded: a journal holding the other mode's entries is refused.
     let network = settings.network;
     for keepalive in [Keepalive::Logon, Keepalive::Boot] {

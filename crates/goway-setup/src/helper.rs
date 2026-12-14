@@ -175,8 +175,15 @@ pub fn native_join_commands(
     goway_exe: &std::path::Path,
     admin_account: bool,
 ) -> String {
-    let goway = format!("& '{}'", goway_exe.display().to_string().replace('\'', "''"));
-    let flag = if admin_account { " --windows-admin" } else { "" };
+    let goway = format!(
+        "& '{}'",
+        goway_exe.display().to_string().replace('\'', "''")
+    );
+    let flag = if admin_account {
+        " --windows-admin"
+    } else {
+        ""
+    };
     format!(
         "{goway} circle join {} --fingerprint {}\n{goway} circle access{flag}",
         shell_quote(welcome),

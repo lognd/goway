@@ -8,6 +8,7 @@
 mod canon;
 mod cert;
 mod crypto;
+mod discover;
 mod error;
 mod keys;
 mod keystore;
@@ -22,6 +23,10 @@ mod store;
 pub use cert::{CERT_TTL_DAYS, CERT_TTL_SECS, Cert, helper_accepts, issue_cert, principal};
 pub use crypto::{
     FakeCrypto, NAMESPACE, Signer, SshKeygenSigner, SshKeygenVerifier, Verifier, valid_public_key,
+};
+pub use discover::{
+    ANNOUNCE_INTERVAL, Announcement, Findings, Found, MAX_ANNOUNCE, Offer, announce, listen,
+    valid_name as valid_announced_name,
 };
 pub use error::{
     CertError, CircleError, CryptoError, KeystoreError, PairingError, SshCertError, StoreError,

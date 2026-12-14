@@ -3,8 +3,8 @@
 Status: phases 1 to 4 are implemented (the `goway-circle` crate,
 `goway circle init|card|admit|join|list|revoke|roles`,
 `goway circle access|cert|pin`, LAN pairing, and
-`goway circle admin|renew|policy`) and shipped in 0.2.0; `goway-setup --join`
-is not yet. The executable model of the rules in this
+`goway circle admin|renew|policy`) and shipped in 0.2.0, as is
+`goway-setup install --host --join`. The executable model of the rules in this
 document is `docs/model/circle_model.py` (run its tests with
 `python -I -m unittest discover -s docs/model`). Tickets are under the
 `circles` label (`frob ticket list --label circles`).
@@ -240,13 +240,19 @@ human to confirm at both ends.
    the distro, so the access lines are installed. A bad paste is rejected
    before anything changes; a failed join prints the commands to retry. With
    `--native` the same runs the installed `goway.exe` on the laptop itself.
+   When the ssh login account there is an administrator, sshd reads its keys
+   only from `%ProgramData%\ssh\administrators_authorized_keys`, so the access
+   step is `goway circle access --windows-admin`; a run that is not elevated
+   joins and prints that command for an administrator PowerShell.
    Both first run `goway circle card`, which creates the node key when none
-   exists, and print the card. For WSL, goway must be on the distro's PATH.
+   exists, and print the card. For WSL these commands run a Linux goway inside
+   the distro (from `install.sh`), never the Windows `goway.exe`, whose
+   identity and `authorized_keys` are the Windows ones.
 
 #### LAN pairing (`pair-host`, `pair-join`)
 
 `goway circle pair-host [--port N] [--bind ADDR] [--wait MIN]` on an admin
-and `goway circle pair-join <addr:port> [--peer NAME]` on the new machine do
+and `goway circle pair-join [addr:port] [--peer NAME]` on the new machine do
 steps 1 to 3 over one short TCP session. The card and welcome are the same
 bytes; the fingerprint comparison is replaced by a one-time eight digit code
 that `pair-host` prints and the person on the new machine types into
@@ -273,9 +279,33 @@ The listener is open only during pairing: it expires (`--wait`, default 5,
 at most 30 minutes), closes after the first completed pairing (a wrong code or a
 declined session counts as a strike, so one bad guess cannot lock the admin out), gives a silent peer 15 seconds before the code is proved (180 seconds after), enforces a one second gap between connections,
 and closes after five failed sessions. It reads one JSON line per message
-with fixed size caps and unknown fields refused. mDNS announcements never
-carry circle identity: nothing is announced, the admin prints its port and
-the person gives the new machine the admin's LAN address.
+with fixed size caps and unknown fields refused.
+
+**Finding the admin.** While `pair-host` waits it broadcasts, once a second to
+UDP port 47811, that a pairing is open and on which TCP port (nothing else: no
+name unless `--announce-name NAME`, no key, fingerprint or circle). `pair-join`
+with no address listens for four seconds and dials the one machine it heard;
+with several it asks which, and without a terminal it stops and lists them.
+What is heard is an untrusted hint: the code, the approval and the pinned keys
+decide, as before. `pair-host --no-announce` and a loopback `--bind` send
+nothing. `pair-host` listens on TCP 47811 (a free port, with a warning, when
+that is taken; `--port` chooses one). Threats and the tests that enforce each
+mitigation are in [threat-model-discovery.md](threat-model-discovery.md).
+
+`goway circle announce [--for SECONDS] [--name NAME]` says "a goway machine is
+here" for five minutes (at most an hour), and `goway circle discover
+[--wait SECONDS]` lists what is announcing, pairings included.
+
+Broadcast does not cross routers, VPNs or a NAT-mode WSL network; give the
+address there.
+
+**Firewall.** Both ports must be open for incoming traffic: TCP 47811 on the
+admin, UDP 47811 on the machine that listens. Installing opens neither.
+`goway circle firewall` prints the commands for this machine (ufw, firewalld,
+macOS, Windows), scoped to the local network; `--apply` runs them on Linux and
+macOS, `--remove` takes them away, `--from CIDR` names the network. On a
+Windows helper `goway-setup install --host --lan-pairing` adds them as
+journaled rules (Private profile, local subnet) that uninstall removes.
 
 On success the admin remembers the new machine's address, and
 `pair-join --peer NAME` remembers the admin's, as peer address hints (4.5).
@@ -340,6 +370,10 @@ welcome. A wrong fingerprint changes nothing. `revoke` asks unless `--yes`.
     goway circle card [--role ...]      print this machine's card
     goway circle admit <card>           admit a machine (admin)
     goway circle join <welcome>         join with a welcome (`-`: read it from stdin)
+    goway circle pair-host              admit a machine over the LAN (announces itself)
+    goway circle pair-join [addr:port]  join over the LAN; finds the admin when no address
+    goway circle announce|discover      say this machine is here; list who is announcing
+    goway circle firewall [--apply]     the rules LAN pairing needs
     goway circle list                   members, roles, cert expiry, last seen
     goway circle revoke <name>          revoke; bump epoch; reissue; list unreachable helpers
     goway circle roles <name> <roles>   change roles (admin)
@@ -381,11 +415,11 @@ Last seen comes only from these pushes.
 | 5 | Compromised helper | Source and `--env` leak, false results | Out of scope (SECURITY.md); helper-only nodes hold no credential, so no pivot | Data already sent |
 | 6 | Principal or circle confusion | Cert reused across circle or role | Principal carries circle, role, epoch; line pins `principals=` | None expected |
 | 7 | Clock skew | Rejected or over-long certs | Backdate 5 minutes; generous TTL; doctor reports skew | Annoyance |
-| 8 | Roster privacy | Outsiders map the fleet | No broadcast; roster served to members only; mDNS carries nothing | Members see names |
+| 8 | Roster privacy | Outsiders map the fleet | Broadcasts carry no identity (kind and port, a name only on request); roster served to members only | Anyone on the LAN sees that a pairing is open |
 | 9 | Malicious invited human | RCE as my user | `listed` policy; v1 is own machines only; no cross-circle guests | Access to a person is RCE |
 | 10 | Local tamper, other local users | Forged roster | 0600; signatures re-verified every load; journaled | Same-user malware already wins |
 | 11 | Secrets in logs | Key or token leak | Never log cards, welcomes, keys | None expected |
-| 12 | Enrollment DoS | Exposed port | Nothing listens by default | None |
+| 12 | Enrollment DoS | Exposed port | Nothing listens by default; discovery is bounded in time, size and count | A hostile LAN can stop discovery or pairing |
 | 13 | Parser abuse | Crash or memory exhaustion | Strict parse; size and count caps; ops verified before use | None expected |
 | 14 | Supply chain | Malicious installer | Unchanged: checksums, provenance | Existing |
 | 15 | Lead that is also a helper | Lateral movement | Lead-only and helper-only roles; `listed` policy | One theft reaches all both-role machines |
@@ -402,11 +436,11 @@ Last seen comes only from these pushes.
 | 5 | Out of scope | SECURITY.md |
 | 6 | Enforced | Principal `goway-lead:<circle>:e<epoch>` plus `principals=` pin; `sshcert.rs` `accepts` tests; pin mismatch refused (INV-CIRCLE-003) |
 | 7 | Mitigated | 5 minute backdate in `sshcert.rs`; doctor skew check |
-| 8 | Enforced | No listener by default; roster served to members only |
+| 8 | Enforced | No listener by default; roster served to members only; `discover.rs` test `a_pairing_announcement_carries_the_minimum` |
 | 9 | Policy | `Policy::Listed` now drops any principal that is not a valid name; test `listed_names_that_could_inject_options_are_dropped` |
 | 10 | Fixed | Same as row 2; signatures re-verified on load |
 | 11 | Swept | No key, card, welcome or token reaches a log call |
-| 12 | Enforced | Nothing listens by default |
+| 12 | Enforced | Nothing listens by default; see [threat-model-discovery.md](threat-model-discovery.md) |
 | 13 | Fixed | Per-op and op-count caps; the whole ops file is now size-checked before it is read (`OpsTooLarge`, test `an_oversized_ops_file_is_refused_unread`) |
 | 14 | Existing | Installer checksums |
 | 15 | Policy | Role split and `listed` policy |

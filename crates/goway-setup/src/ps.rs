@@ -100,11 +100,16 @@ fn remote_arg(scope: &Scope) -> String {
         .join(",")
 }
 
-/// Script creating an inbound TCP allow rule limited to the Private and Domain profiles and to
+/// Script creating an inbound allow rule (TCP unless the spec says UDP) limited to the spec's
+/// profiles (Private and Domain by default) and to
 /// the local subnet plus any `--allow-from` addresses (never `-Profile Any`, never every address).
 pub fn firewall_create(name: &str, spec: &FirewallSpec) -> String {
+    let protocol = match spec.protocol.as_deref() {
+        Some("UDP") => "UDP",
+        _ => "TCP",
+    };
     strict(&format!(
-        "New-NetFirewallRule -Name {n} -DisplayName {n} -Description {d} -Direction Inbound -Action Allow -Protocol TCP -LocalPort {p} -Profile {profiles} -RemoteAddress {remote} -Enabled True | Out-Null",
+        "New-NetFirewallRule -Name {n} -DisplayName {n} -Description {d} -Direction Inbound -Action Allow -Protocol {protocol} -LocalPort {p} -Profile {profiles} -RemoteAddress {remote} -Enabled True | Out-Null",
         n = quote(name),
         d = quote(&spec.description),
         p = spec.port,

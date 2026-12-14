@@ -22,6 +22,9 @@ them and asks you to pick one with `--distro NAME`; it never guesses and never s
 "setup". The real host install still asks for administrator rights through its own prompt (below).
 If an older build prompts just to start, see "Installation problems" in docs/troubleshooting.md.
 
+Double-clicking `goway-setup.exe` (or `goway.exe`) installs nothing: the window shows the command
+to run and waits for Enter.
+
 **1. On the helper laptop**, in a terminal, run:
 
     goway-setup.exe install --host
@@ -30,9 +33,18 @@ To make this helper join a circle in the same step (see `docs/circles.md`), add
 `--join <welcome> --join-fingerprint <fp>`; after the install it runs `goway circle join -` (the welcome goes on stdin, never the command line) and
 `goway circle access` inside the distro (with `--native`: on this laptop, using the installed
 `goway.exe`, as the user who ran the installer). It first makes this helper's node key if missing and
-prints the circle card (`goway circle card`). When the distro has no `goway` on its PATH, the install
-journals a small wrapper script `/usr/local/bin/goway` that runs the installed `goway.exe`; uninstalling
-removes it. With `--native`, if the ssh login account differs from the account running the install, the
+prints the circle card (`goway circle card`).
+
+In a WSL install the circle commands need a Linux goway inside the distribution, because the Windows
+`goway.exe` would use the Windows identity and `authorized_keys`. Install it there first
+(`curl -fsSL https://github.com/lognd/goway/releases/latest/download/install.sh | bash`); without it
+the install still finishes and says what to run. When the distro has no `goway` on its PATH, the
+install journals a small wrapper script `/usr/local/bin/goway` that runs the installed `goway.exe`
+and refuses `circle card`, `join`, `access` and `pair-join`; uninstalling removes it.
+
+With `--native` and an administrator login account, the access lines belong in
+`administrators_authorized_keys`: unless the install itself runs elevated, it prints
+`goway circle access --windows-admin` to run in an administrator PowerShell. With `--native`, if the ssh login account differs from the account running the install, the
 join is not attempted there and the exact command to run as the login account is printed instead.
 
 Windows asks permission once (the administrator prompt); say yes. What you are asked: nothing else,
@@ -97,7 +109,7 @@ replaced, so `uninstall` replays the journal backwards and restores the machine.
 
     goway-setup install [--client] [--host] [--native [--authorized-key KEY]] [--profile NAME] [--dry-run]
                         [--port N] [--distro NAME] [--keepalive logon|boot [--allow-elevated-wsl]] [--no-harden]
-                        [--allow-from CIDR]... [--allow-wide] [--no-activate] [--no-elevate] [--yes]
+                        [--allow-from CIDR]... [--allow-wide] [--lan-pairing] [--no-activate] [--no-elevate] [--yes]
     goway-setup tune [--memory SIZE|max] [--force] [--swap SIZE] [--processors N] [--nested-virtualization BOOL] [--sparse]
                      [--distro NAME] [--yes] [--dry-run] [--profile NAME]
     goway-setup uninstall [--client] [--host] [--profile NAME] [--no-activate] [--no-elevate]
@@ -511,6 +523,18 @@ as administrator; a planted entry could overwrite a system file or delete every 
   (the client crate).
 
 </details>
+
+## LAN pairing rules (`--lan-pairing`)
+
+`install --host` (with or without `--native`) opens nothing for circle pairing. With
+`--lan-pairing` it also adds two Windows Defender Firewall rules, `goway LAN pairing TCP 47811`
+(`goway circle pair-host`) and `goway LAN pairing UDP 47811` (finding it), each inbound, on the
+Private profile only and from the local subnet only; `--allow-from` does not widen them. They
+are journaled like every other rule, so `uninstall --host` removes them. To add them to an
+existing install, uninstall the host component and install it again with the flag.
+
+No Hyper-V rule is added, so inside a WSL helper give `pair-join` the address. A machine with
+no host component can use the commands `goway circle firewall` prints.
 
 ## Who can reach sshd (network scope and password login)
 

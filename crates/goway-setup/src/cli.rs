@@ -4,7 +4,7 @@ use std::io::IsTerminal as _;
 use std::path::{Path, PathBuf};
 
 use clap::{Args, Parser, Subcommand};
-use goway_journal::{ActionKind, LocalSystem, SystemError, sha256_hex, still_applied};
+use goway_journal::{ActionKind, Change, LocalSystem, SystemError, sha256_hex, still_applied};
 
 use crate::admin;
 use crate::app::{self, Retry};
@@ -134,6 +134,10 @@ pub enum Command {
         /// admit large parts of the internet; the Private and Domain firewall profiles remain.
         #[arg(long)]
         allow_wide: bool,
+        /// Host: also open TCP and UDP 47811 (Private profile, local subnet only) so that
+        /// `goway circle pair-host` and `pair-join` can find each other on this network.
+        #[arg(long, requires = "host")]
+        lan_pairing: bool,
         /// Host: do not reload or restart sshd or start the keepalive task afterwards.
         #[arg(long)]
         no_activate: bool,
@@ -264,6 +268,7 @@ struct InstallRequest {
     harden: bool,
     allow_from: Vec<String>,
     allow_wide: bool,
+    lan_pairing: bool,
     activate: bool,
     yes: bool,
     join: Option<(String, String)>,
@@ -310,6 +315,7 @@ pub fn run(cli: &Cli, r: Renderer) -> Result<(), SetupError> {
             no_harden,
             allow_from,
             allow_wide,
+            lan_pairing,
             no_activate,
             no_elevate,
             yes,
@@ -333,6 +339,7 @@ pub fn run(cli: &Cli, r: Renderer) -> Result<(), SetupError> {
                 harden: !*no_harden,
                 allow_from: allow_from.clone(),
                 allow_wide: *allow_wide,
+                lan_pairing: *lan_pairing,
                 activate: !*no_activate,
                 yes: *yes,
                 join: helper::validate_join(join.as_deref(), join_fingerprint.as_deref())?,
@@ -796,8 +803,7 @@ fn join_circle(r: Renderer, distro: &str, welcome: &str, fingerprint: &str) {
 /// [`join_circle`] for a native helper, running the installed `goway.exe` as the current user.
 fn join_native(r: Renderer, layout: &Layout, welcome: &str, fingerprint: &str) {
     let admin = login_account(layout).is_some_and(|a| a.admin);
-    let commands =
-        helper::native_join_commands(welcome, fingerprint, &layout.goway_exe, admin);
+    let commands = helper::native_join_commands(welcome, fingerprint, &layout.goway_exe, admin);
     let shell = if admin {
         "an administrator PowerShell"
     } else {
@@ -991,10 +997,20 @@ fn install_child_args(profile: &str, req: &InstallRequest) -> Vec<String> {
     if req.allow_wide {
         args.push("--allow-wide".to_owned());
     }
+    if req.lan_pairing {
+        args.push("--lan-pairing".to_owned());
+    }
     if !req.activate {
         args.push("--no-activate".to_owned());
     }
     args
+}
+
+/// Append the LAN pairing firewall rules to a host plan when `--lan-pairing` asked for them.
+fn add_lan_pairing(plan: &mut Vec<Change>, layout: &Layout, req: &InstallRequest) {
+    if req.lan_pairing {
+        plan.extend(host::lan_pairing_changes(&layout.profile));
+    }
 }
 
 fn install_client(r: Renderer, layout: &Layout, dry_run: bool) -> Result<(), SetupError> {
@@ -1077,7 +1093,8 @@ fn dry_run_host(r: Renderer, layout: &Layout, req: &InstallRequest) -> Result<()
         host::check_boot_keepalive(req.keepalive, &facts, req.allow_elevated_wsl)?;
         r.notice(&format!("network mode: {}", network.as_str()));
         host::check_relay_port(network, params.port, &facts.portproxy)?;
-        let plan = host_plan(layout, &params, &facts);
+        let mut plan = host_plan(layout, &params, &facts);
+        add_lan_pairing(&mut plan, layout, req);
         let holds = plan
             .iter()
             .map(|c| still_applied(c, &sys))
@@ -1089,7 +1106,8 @@ fn dry_run_host(r: Renderer, layout: &Layout, req: &InstallRequest) -> Result<()
         let network = host::resolve_network(req.network, &facts)?;
         let params = host_params(req, network)?;
         r.notice(&format!("network mode: {}", network.as_str()));
-        let plan = host_plan(layout, &params, &facts);
+        let mut plan = host_plan(layout, &params, &facts);
+        add_lan_pairing(&mut plan, layout, req);
         r.plan_component(&label, &plan, None);
     }
     Ok(())
@@ -1120,6 +1138,7 @@ fn install_host(r: Renderer, layout: &Layout, req: &InstallRequest) -> Result<()
     host::check_boot_keepalive(req.keepalive, &facts, req.allow_elevated_wsl)?;
     let params = host_params(req, network)?;
     let mut plan = host_plan(layout, &params, &facts);
+    add_lan_pairing(&mut plan, layout, req);
     plan.extend(sys.goway_link_changes(&layout.goway_exe)?);
     app::save_settings(
         layout,
@@ -1201,11 +1220,12 @@ fn dry_run_native(r: Renderer, layout: &Layout, req: &InstallRequest) -> Result<
         admin: true,
         profile_dir: home,
     };
-    let plan = native::native_plan(
+    let mut plan = native::native_plan(
         layout,
         &native_params(req, account),
         &native::NativeFacts::assumed(),
     );
+    add_lan_pairing(&mut plan, layout, req);
     r.notice("dry run assumes a machine without OpenSSH Server and an administrator account; an install probes the real state first");
     r.plan_component(
         &format!("native host component of profile {}", layout.profile),
@@ -1222,7 +1242,8 @@ fn install_native(r: Renderer, layout: &Layout, req: &InstallRequest) -> Result<
     let mut sys = HostSystem::new(DEFAULT_DISTRO);
     let (facts, account) = sys.probe_native()?;
     let params = native_params(req, account.clone());
-    let plan = native::native_plan(layout, &params, &facts);
+    let mut plan = native::native_plan(layout, &params, &facts);
+    add_lan_pairing(&mut plan, layout, req);
     app::save_settings(
         layout,
         &HostSettings {
@@ -1684,5 +1705,62 @@ fn notice_legacy_host_state(r: Renderer, layout: &Layout) {
             legacy.display(),
             layout.admin_dir.display()
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // frob:tests crates/goway-setup/src/cli.rs::install_child_args
+    // frob:ticket 01M9RD4E28CPPET0QN55Y7ZMJ8
+    #[test]
+    fn lan_pairing_is_off_unless_asked_and_survives_elevation() {
+        let asked = |args: &[&str]| {
+            let cli = Cli::try_parse_from(args).unwrap();
+            matches!(
+                cli.command,
+                Command::Install {
+                    lan_pairing: true,
+                    ..
+                }
+            )
+        };
+        assert!(!asked(&["goway-setup", "install", "--host"]));
+        assert!(asked(&[
+            "goway-setup",
+            "install",
+            "--host",
+            "--lan-pairing"
+        ]));
+        assert!(Cli::try_parse_from(["goway-setup", "install", "--lan-pairing"]).is_err());
+
+        let mut req = InstallRequest {
+            components: vec![Component::Host],
+            native: true,
+            authorized_key: None,
+            dry_run: false,
+            port: 22,
+            distro: "Ubuntu".to_owned(),
+            keepalive: Keepalive::default(),
+            allow_elevated_wsl: false,
+            network: NetworkChoice::default(),
+            harden: true,
+            allow_from: Vec::new(),
+            allow_wide: false,
+            lan_pairing: false,
+            activate: true,
+            yes: false,
+            join: None,
+            elevate: Elevate::new(true, &ChildArgs::default()),
+        };
+        let forwarded = |req: &InstallRequest| {
+            install_child_args("goway", req)
+                .iter()
+                .any(|a| a == "--lan-pairing")
+        };
+        assert!(!forwarded(&req));
+        req.lan_pairing = true;
+        assert!(forwarded(&req));
     }
 }

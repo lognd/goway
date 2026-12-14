@@ -60,6 +60,23 @@ journal:
   clears that journal and the empty directories it made, then installs
   normally.
 
+## Firewall for LAN pairing
+
+`goway circle pair-host` and `pair-join` need TCP and UDP port 47811 open to the local network.
+The installer opens nothing. To see the commands for this machine (ufw, firewalld, or macOS's
+application firewall):
+
+    goway circle firewall
+
+and either paste them or let goway run them (it uses `sudo`):
+
+    goway circle firewall --apply          # add --from 192.168.1.0/24 if the network is not detected
+    goway circle firewall --apply --remove
+
+goway does not record these rules anywhere, so `goway uninstall` leaves them: run the
+`--remove` form first. In WSL with NAT networking, other computers' broadcasts do not arrive;
+give `pair-join` the address.
+
 ## Use bash, not sh
 
 The documented command ends in `| bash`. `| sh` fails on Debian and

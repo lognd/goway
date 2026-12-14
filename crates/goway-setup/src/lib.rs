@@ -6,6 +6,7 @@
 pub mod admin;
 pub mod app;
 pub mod cli;
+pub mod doubleclick;
 pub mod elevate;
 pub mod entry;
 pub mod error;
