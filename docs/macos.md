@@ -1,7 +1,8 @@
 # A Mac as a helper
 
-Supported, but untested: the maintainer has no such machine and CI does not
-run on macOS. The release workflow only builds the macOS binaries.
+Supported, but untested on real hardware: the maintainer has no such machine. The
+release workflow tests macOS on GitHub's runners before publishing; pushes and pull
+requests are not tested there.
 
 goway's remote script uses GNU tools. On a Mac it puts Homebrew's copies
 first on its own PATH (`/opt/homebrew` and `/usr/local`), so nothing about

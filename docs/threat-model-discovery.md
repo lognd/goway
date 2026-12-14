@@ -46,6 +46,9 @@ another file is given).
 Outside `pair-host`, `pair-join`, `announce` and `discover` nothing is sent and nothing listens.
 No firewall port is opened by installing: the rules exist only after `goway-setup install --host
 --lan-pairing` (Windows) or `goway circle firewall --apply` (Linux, macOS).
+The Windows rules (Private profile, local subnet) and the Linux rules (one network) limit who
+can reach the ports. The macOS rule does not: it allows the goway program from any source, so
+there only the checks above apply.
 
 ## Residual risks, accepted
 

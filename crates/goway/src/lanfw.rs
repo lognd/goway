@@ -2,7 +2,8 @@
 //!
 //! By default the exact commands are only printed. `--apply` (Linux and macOS) runs them, which
 //! is the person's explicit consent; on Windows `goway-setup install --host --lan-pairing` adds
-//! journaled rules instead. Rules admit the local subnet only. `--apply` writes each command to
+//! journaled rules instead. The ufw, firewalld and Windows rules admit one subnet; the macOS
+//! rule allows the program from any source. `--apply` writes each command to
 //! the change log before running it (`docs/changes.md`).
 
 use std::net::{IpAddr, Ipv4Addr};

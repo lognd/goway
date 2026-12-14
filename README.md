@@ -47,8 +47,8 @@ hardware.
 | openSUSE | Works: the Linux install script. Untested by the maintainer (no such machine) | Works: the Linux steps. Untested by the maintainer (no such machine) |
 | Raspberry Pi OS | Works: the ARM Linux program. Untested by the maintainer (no such machine) | Works: the Linux steps. Untested by the maintainer (no such machine) |
 | ChromeOS Linux (Crostini) | Works: the Linux install script inside the Linux container. Untested by the maintainer (no such machine) | Untested by the maintainer (no such machine): the container's network is not directly reachable from the LAN |
-| macOS Apple Silicon | Works: release binaries and one command ([macOS](#main-laptop-macos)). CI-built and CI-tested only; untested by the maintainer (no such machine) | Supported, untested by the maintainer (CI only): needs Homebrew GNU tools, see [docs/macos.md](docs/macos.md) |
-| macOS Intel | Works: release binaries and one command. CI-built only; untested by the maintainer (no such machine) | Supported, untested by the maintainer (CI only): needs Homebrew GNU tools, see [docs/macos.md](docs/macos.md) |
+| macOS Apple Silicon | Works: release binaries and one command ([macOS](#main-laptop-macos)). CI-built, tested at release time only; untested by the maintainer (no such machine) | Supported, untested by the maintainer (release CI only): needs Homebrew GNU tools, see [docs/macos.md](docs/macos.md) |
+| macOS Intel | Works: release binaries and one command. CI-built, tested at release time only; untested by the maintainer (no such machine) | Supported, untested by the maintainer (release CI only): needs Homebrew GNU tools, see [docs/macos.md](docs/macos.md) |
 | FreeBSD | Not supported: no release binary. Untested by the maintainer (no such machine) | Not supported. Untested by the maintainer (no such machine) |
 
 **Downloads.** Every version's ready-made files are on the
@@ -378,7 +378,7 @@ and installs it to `~/.local/bin`:
 
 The installer and `goway uninstall` use only what macOS ships (bash 3.2 and
 the BSD tools). The maintainer has no Mac: the binaries are built on
-GitHub's macOS runners, and nothing is tested on macOS.
+GitHub's macOS runners and tested there at release time only.
 Without the release, build from source with Rust (https://rustup.rs):
 
     cargo install --locked --git https://github.com/lognd/goway goway

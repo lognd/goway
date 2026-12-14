@@ -302,8 +302,10 @@ address there.
 **Firewall.** Both ports must be open for incoming traffic: TCP 47811 on the
 admin, UDP 47811 on the machine that listens. Installing opens neither.
 `goway circle firewall` prints the commands for this machine (ufw, firewalld,
-macOS, Windows), scoped to the local network; `--apply` runs them on Linux and
-macOS, `--remove` takes them away, `--from CIDR` names the network. On a
+macOS, Windows); `--apply` runs them on Linux and
+macOS and `--remove` takes them away. The ufw and firewalld rules admit only
+one network (`--from CIDR` names it). The macOS rule is not scoped: it lets
+the goway program accept connections from any source address. On a
 Windows helper `goway-setup install --host --lan-pairing` adds them as
 journaled rules (Private profile, local subnet) that uninstall removes.
 
