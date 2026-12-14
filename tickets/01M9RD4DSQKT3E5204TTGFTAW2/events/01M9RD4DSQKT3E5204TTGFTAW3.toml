@@ -1,0 +1,10 @@
+kind = "create"
+title = "Find goway machines on the LAN with a UDP broadcast while pairing"
+type = "story"
+category = "todo"
+priority = "medium"
+acceptance = ["Given a machine running pair-host, When pair-join runs with no address, Then it is found, and the pairing code and approval are still required"]
+body = "Threat model first: docs/threat-model-discovery.md."
+at = "2026-12-13T19:12:34Z"
+actor = "lognd"
+rev = 1

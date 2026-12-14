@@ -1,0 +1,10 @@
+kind = "create"
+title = "Firewall rules for the discovery and pairing ports"
+type = "task"
+category = "todo"
+priority = "medium"
+acceptance = ["Given the firewall commands, When run with consent, Then rules are scoped to the local subnet and reversible, otherwise the exact command is printed"]
+body = "Windows, Linux (ufw, firewalld), macOS."
+at = "2026-12-13T19:12:34Z"
+actor = "lognd"
+rev = 1
