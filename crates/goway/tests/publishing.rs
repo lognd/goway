@@ -261,3 +261,28 @@ fn the_github_release_needs_an_approved_environment_and_a_tag_on_main() {
         }
     }
 }
+
+#[test]
+fn publishing_depends_on_the_macos_test_job() {
+    // macOS is tested only at release time, so a failure there must block
+    // every publishing job: checksums needs it, and the rest follow.
+    let job = release_job("macos-test");
+    assert!(job.contains("os: [macos-15, macos-15-intel]"), "{job}");
+    assert!(
+        job.contains("run: cargo nextest run --workspace --locked"),
+        "{job}"
+    );
+    assert!(
+        !job.contains("\n    if:") && !job.contains("continue-on-error"),
+        "macos-test must run for dry runs and tags, and must fail the run"
+    );
+    let checksums = release_job("checksums");
+    assert!(
+        checksums.contains("needs: [linux, macos, macos-test, windows]"),
+        "{checksums}"
+    );
+    assert!(release_job("publish").contains("needs: [checksums, version-tag]"));
+    for name in ["crates-io", "pypi"] {
+        assert!(release_job(name).contains("needs: [publish"), "{name}");
+    }
+}

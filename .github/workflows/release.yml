@@ -1,10 +1,11 @@
 # Builds the release on a version tag (goway-vX.Y.Z): static Linux binaries for
-# x86_64 and aarch64, macOS binaries for Apple Silicon and Intel, goway-setup.exe for x64 and ARM64 Windows (each with
-# goway.exe embedded), SHA256SUMS, install.sh, and build provenance
-# attestations, then publishes them as a GitHub release, and then to
-# crates.io and PyPI (maturin wheels for Linux, macOS and Windows, and an
-# sdist). The macOS binaries are goway only (the client); the macOS helper
-# side is not supported.
+# x86_64 and aarch64, macOS binaries for Apple Silicon and Intel, goway-setup.exe
+# for x64 and ARM64 Windows (each with goway.exe embedded), SHA256SUMS,
+# install.sh, and build provenance attestations. It runs the tests on macOS
+# (release time only), then publishes the files as a GitHub release, and then to
+# crates.io and PyPI (maturin wheels for Linux, macOS and Windows, and an sdist).
+# The macOS binaries are goway only (the client); the macOS helper side is not
+# supported.
 #
 # A workflow_dispatch run is a dry run: it builds everything and uploads the
 # files as workflow artifacts, and the three publishing jobs (publish,
@@ -57,6 +58,45 @@ jobs:
         with:
           name: goway-${{ matrix.target }}
           path: goway-${{ matrix.target }}.tar.gz
+  macos-test:
+    # macOS is tested at release time only (tags and dry runs), not on every
+    # push. The same setup and test commands as ci.yml's test job; a failure
+    # blocks publishing, because checksums needs this job.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust toolchain
+        shell: bash
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --component rustfmt --component clippy
+          rustup default "$channel"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: v1-rust
+      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        with:
+          tool: cargo-nextest
+      - name: GNU tools the remote script and its tests need, first on PATH
+        shell: bash
+        run: |
+          brew install coreutils findutils gnu-sed gnu-tar grep util-linux flock
+          for d in coreutils findutils gnu-sed gnu-tar grep; do
+            echo "$(brew --prefix)/opt/$d/libexec/gnubin" >> "$GITHUB_PATH"
+          done
+      - name: Test (whole workspace)
+        run: cargo nextest run --workspace --locked
+      - name: Real GoogleTest v1.15.2 and Catch2 v3.7.1 binaries are detected and sharded
+        run: cargo nextest run -p goway --locked --run-ignored only -E 'test(real_googletest_and_catch2_binaries_are_detected_and_sharded_disjointly)'
   windows:
     strategy:
       matrix:
@@ -152,7 +192,7 @@ jobs:
           name: pypi-sdist
           path: dist
   checksums:
-    needs: [linux, macos, windows]
+    needs: [linux, macos, macos-test, windows]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7

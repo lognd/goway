@@ -49,12 +49,18 @@ archive from `uname`, verifies it with `sha256sum` or, on macOS, `shasum -a
 | Platform | Built | Tested |
 |---|---|---|
 | Linux x86_64, aarch64 | release workflow | `ci` `rust` job (Linux): fmt, clippy, the whole suite (and the helpers) |
-| macOS Apple Silicon | release workflow (`macos-15`) | built only; never run by the maintainer on a real Mac |
-| macOS Intel | release workflow (`macos-15-intel`) | built only |
+| macOS Apple Silicon | release workflow (`macos-15`) | release workflow `macos-test` job, at release time only (tags and dry runs), not on every push; never run by the maintainer on a real Mac |
+| macOS Intel | release workflow (`macos-15-intel`) | release workflow `macos-test` job, at release time only |
 | Windows x64 | release workflow | `ci` `rust` job (Windows) |
 | Windows ARM64 | release workflow (`windows-11-arm`, native; `scripts/windows/build.sh --arch arm64`) | the release job checks the PE machine type and runs `--version` natively on the ARM runner |
 
 Only Linux can be a helper; macOS is a main laptop only.
+
+macOS is tested at release time only. `ci` does not run on macOS; the
+release workflow's `macos-test` job runs the test commands of the `ci` test
+job on both Mac runners, for tag releases and dry runs. `checksums` needs
+it, so a macOS failure blocks every publishing job. Run a dry run before
+tagging to find macOS breakage early.
 
 ## Who can publish: GitHub settings the owner adds
 
