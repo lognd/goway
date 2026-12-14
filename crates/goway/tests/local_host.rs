@@ -185,8 +185,13 @@ fn a_pooled_local_machine_competes_with_a_margin_and_respects_max_jobs() {
             .status
             .success()
     );
+    // The job holds its slot until released: a fixed sleep can end before a slow machine's
+    // second run has scheduled.
+    let release = w.root.join("release-long");
+    let hold = "i=0; until [ -e \"$1\" ] || [ $i -ge 1200 ]; do sleep 0.1; i=$((i+1)); done";
     let mut long = w
-        .goway(&["run", "--host", "local", "--", "sleep", "6"])
+        .goway(&["run", "--host", "local", "--", "sh", "-c", hold, "sh"])
+        .arg(&release)
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()
@@ -206,6 +211,7 @@ fn a_pooled_local_machine_competes_with_a_margin_and_respects_max_jobs() {
     let o = w.run(&["run", "--wait", "0s", "--", "true"]);
     assert_eq!(o.status.code(), Some(125), "{}", err(&o));
     assert!(err(&o).contains("local: load"), "{}", err(&o));
+    std::fs::write(&release, "").unwrap();
     let _ = long.wait();
     let (o, r) = report(&w, &["--", "true"]);
     assert!(o.status.success(), "the slot is free again: {}", err(&o));
