@@ -1,0 +1,26 @@
+kind = "evidence"
+accepts = [1]
+captured_at = "2026-12-14T18:23:44Z"
+digest = "74a2eb5b6886e376b8aa062c8675d01724fe11a7fa8456a08c3615df654a9586"
+exit_code = 0
+head = "6d90c3471ebc4207c5220ac1312d97c7937d6f4b"
+inline = '''
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.31s
+\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}
+ Nextest run ID d6f076f5-001a-4d51-b36c-b0af21c8058c with nextest profile: default
+    Starting 2 tests across 15 binaries (172 tests skipped)
+        PASS [   0.016s] goway-setup::helper native_retry_commands_work_in_powershell
+        PASS [   0.021s] goway-setup::hostsys an_administrator_login_gets_its_lines_in_the_administrators_file
+\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}
+     Summary [   0.022s] 2 tests run: 2 passed, 172 skipped
+'''
+passed = true
+provider = "nextest"
+ref = "-p goway-setup -j2 -E 'test(an_administrator_login_gets_its_lines_in_the_administrators_file) | test(native_retry_commands_work_in_powershell)'"
+size = 667
+status = "measured"
+test_count = 2
+tests_digest = "b2e4c600e5a63976c53be5edd75d58119128b430545b391597f22b97ae1bd5a7"
+at = "2026-12-14T18:23:44Z"
+actor = "lognd"
+rev = 1
