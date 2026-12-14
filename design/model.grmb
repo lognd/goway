@@ -1,0 +1,136 @@
+grimble = "2";
+module goway_repo;
+
+use "usecases/*.grmb";
+use "vmodel.grmb";
+
+// Code model: one node per crate, plus everything that is not a crate.
+
+node circle : trusted {
+  kind component;
+  owns "crates/goway-circle/**";
+  may clock because="timeouts, expiry and timestamps";
+  may env.read because="reads environment variables for paths and settings";
+  may fs.read because="reads config, state and project files";
+  may fs.write because="writes config, state and journal files";
+  may net.connect("*") because="helpers are chosen by the user at run time" until=2027-06-30;
+  may net.listen because="LAN pairing, discovery and test connections";
+  may process.spawn because="runs ssh and operating system tools";
+  may stdio.read because="reads confirmations and typed codes";
+  may stdio.write because="prints results";
+}
+
+node goway : trusted {
+  kind component;
+  owns "crates/goway/**";
+  may clock because="timeouts, expiry and timestamps";
+  may code.eval because="runs generated shell and PowerShell scripts";
+  may env.read because="reads environment variables for paths and settings";
+  may ffi because="calls operating system APIs";
+  may fs.read because="reads config, state and project files";
+  may fs.write because="writes config, state and journal files";
+  may net.connect("*") because="helpers are chosen by the user at run time" until=2027-06-30;
+  may net.listen because="LAN pairing, discovery and test connections";
+  may process.spawn because="runs ssh and operating system tools";
+  may rng because="makes keys, codes and unique names";
+  may stdio.read because="reads confirmations and typed codes";
+  may stdio.write because="prints results";
+}
+
+node journal : trusted {
+  kind component;
+  owns "crates/goway-journal/**";
+  may clock because="timeouts, expiry and timestamps";
+  may env.read because="reads environment variables for paths and settings";
+  may fs.read because="reads config, state and project files";
+  may fs.write because="writes config, state and journal files";
+  may net.connect("*") because="helpers are chosen by the user at run time" until=2027-06-30;
+  may net.listen because="LAN pairing, discovery and test connections";
+  may process.spawn because="runs ssh and operating system tools";
+  may stdio.read because="reads confirmations and typed codes";
+  may stdio.write because="prints results";
+}
+
+node repo_support : trusted {
+  kind component;
+  owns "*";
+  owns ".*";
+  owns ".config/**";
+  owns ".github/**";
+  owns "changelog.d/**";
+  owns "design/**";
+  owns "docs/**";
+  owns "scripts/**";
+  owns "tickets/**";
+  may env.read because="reads environment variables for paths and settings";
+  may fs.read because="reads config, state and project files";
+  may fs.write because="writes config, state and journal files";
+  may net.connect("*") because="helpers are chosen by the user at run time" until=2027-06-30;
+  may process.spawn because="runs ssh and operating system tools";
+  may rng because="makes keys, codes and unique names";
+}
+
+node setup : trusted {
+  kind component;
+  owns "crates/goway-setup/**";
+  may clock because="timeouts, expiry and timestamps";
+  may env.read because="reads environment variables for paths and settings";
+  may env.write because="sets environment variables for child tools";
+  may ffi because="calls operating system APIs";
+  may fs.read because="reads config, state and project files";
+  may fs.write because="writes config, state and journal files";
+  may net.connect("*") because="helpers are chosen by the user at run time" until=2027-06-30;
+  may net.listen because="LAN pairing, discovery and test connections";
+  may process.spawn because="runs ssh and operating system tools";
+  may stdio.read because="reads confirmations and typed codes";
+  may stdio.write because="prints results";
+}
+
+// Crate dependencies that carry data.
+
+flow circle_digest : circle -> journal {
+  producer "crates/goway-circle/src/crypto.rs::fake_sig";
+  consumer "crates/goway-journal/src/digest.rs::sha256_hex";
+  label Internal;
+  rate 1 req/s;
+}
+
+flow goway_authority : goway -> circle {
+  producer "crates/goway/src/access.rs::run_access";
+  consumer "crates/goway-circle/src/sshcert.rs::authority_lines";
+  label Internal;
+  rate 1 req/s;
+}
+
+flow goway_quoting : goway -> journal {
+  producer "crates/goway/src/access.rs::admin_keys_acl_script";
+  consumer "crates/goway-journal/src/psquote.rs::ps_quote";
+  label Internal;
+  rate 1 req/s;
+}
+
+// The install script is resolved by name to the setup build script.
+flow scripts_to_setup : repo_support -> setup {
+  producer "scripts/install.sh";
+  consumer "crates/goway-setup/build.rs::main";
+  label Public;
+  rate 1 req/s;
+  accept SYS016 owner=maintainer until=2027-03-01 because="name-resolution artifact, no behaviour uses it";
+}
+
+flow setup_changes : setup -> journal {
+  producer "crates/goway-setup/src/app.rs::install";
+  consumer "crates/goway-journal/src/apply.rs::apply_with";
+  label Internal;
+  rate 1 req/s;
+}
+
+// Not a real dependency: the scanner resolves a test helper named `write` in
+// goway-setup to a same-named test helper in goway.
+flow setup_test_to_goway : setup -> goway {
+  producer "crates/goway-setup/tests/hostsys.rs::the_elevated_side_never_writes_or_reads_through_a_link";
+  consumer "crates/goway/tests/shard_runners.rs::write";
+  label Internal;
+  rate 1 req/s;
+  accept SYS016 owner=maintainer until=2027-03-01 because="name-resolution artifact, no behaviour uses it";
+}

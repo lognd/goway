@@ -1,0 +1,145 @@
+grimble = "2";
+part of goway_repo;
+
+/// Write-ahead apply and reverse replay.
+vmodel design_journal {
+  kind artifact;
+  level component_design;
+  ref "crates/goway-journal/src/apply.rs::apply_with";
+  verified_by "crates/goway-journal/tests/properties.rs::revert_is_idempotent";
+  satisfies spec_setup;
+}
+
+/// The announcer is bounded and never answers.
+vmodel design_roster {
+  kind artifact;
+  level component_design;
+  ref "crates/goway-circle/src/discover.rs::announce";
+  verified_by "crates/goway-circle/src/discover.rs::the_announcer_sends_a_bounded_number_and_never_replies";
+  satisfies spec_lanpair;
+}
+
+/// Machines trust each other through a signed roster with roles.
+vmodel req_circle {
+  kind artifact;
+  level requirement_spec;
+  ref "docs/circles.md#2-trust-model";
+  verified_by "crates/goway-circle/tests/roster.rs::admit_by_admin_applies";
+  satisfies req_goway;
+}
+
+/// Run build and test commands on helper machines from the main laptop.
+vmodel req_goway {
+  kind artifact;
+  level requirements;
+  ref "README.md#what-goway-does";
+  verified_by "crates/goway/tests/run_local.rs::exit_code_passes_through_and_work_dir_is_removed";
+}
+
+/// LAN discovery is one-way and firewall rules are limited to the local subnet.
+vmodel req_lan {
+  kind artifact;
+  level requirement_spec;
+  ref "docs/circles.md#45-discovery-and-resolution";
+  verified_by "crates/goway-circle/src/discover.rs::only_local_source_addresses_are_accepted";
+  satisfies req_goway;
+}
+
+/// A helper is registered in one command and its host key is pinned.
+vmodel req_register {
+  kind artifact;
+  level requirement_spec;
+  ref "README.md#3-on-your-main-laptop-once-per-helper";
+  verified_by "crates/goway/tests/ssh_setup.rs::add_registers_a_new_helper_in_one_command_and_is_idempotent";
+  satisfies req_goway;
+}
+
+/// Every machine change is journaled and can be reversed.
+vmodel req_reversible {
+  kind artifact;
+  level requirement_spec;
+  ref "README.md#how-install-and-uninstall-work-the-journal";
+  verified_by "crates/goway-journal/tests/properties.rs::revert_after_apply_restores_initial_state";
+  satisfies req_goway;
+}
+
+/// A command runs on a helper and its exit code comes back.
+vmodel req_run {
+  kind artifact;
+  level requirement_spec;
+  ref "docs/usage.md#run-a-command";
+  verified_by "crates/goway/tests/run_local.rs::exit_code_passes_through_and_work_dir_is_removed";
+  satisfies req_goway;
+}
+
+/// The user sees host load and what is wrong with each host.
+vmodel req_status_doctor {
+  kind artifact;
+  level requirement_spec;
+  ref "docs/usage.md#doctor";
+  verified_by "crates/goway/tests/doctor_output.rs::one_host_with_nothing_wrong_is_one_line";
+  satisfies req_goway;
+}
+
+/// goway status shows load, jobs and disk.
+vmodel spec_doctor {
+  kind artifact;
+  level system_spec;
+  ref "crates/goway/src/status.rs::status";
+  verified_by "crates/goway/tests/run_local.rs::status_shows_load_jobs_and_disk_and_marks_unreachable";
+  satisfies req_status_doctor;
+}
+
+/// circle firewall prints rules and runs them only with apply.
+vmodel spec_firewall {
+  kind artifact;
+  level system_spec;
+  ref "crates/goway/src/lanfw.rs::firewall_cli";
+  verified_by "crates/goway/src/lanfw.rs::nothing_runs_without_apply";
+  satisfies req_lan;
+}
+
+/// pair-host and pair-join use a one-time code.
+vmodel spec_lanpair {
+  kind artifact;
+  level system_spec;
+  ref "crates/goway/src/lanpair.rs::pair_join";
+  verified_by "crates/goway-circle/src/lan.rs::a_wrong_code_fails_both_sides_and_admits_nothing";
+  satisfies req_lan;
+}
+
+/// card, admit and join add a machine to a circle.
+vmodel spec_pairing {
+  kind artifact;
+  level system_spec;
+  ref "crates/goway/src/circle.rs::admit";
+  verified_by "crates/goway/src/circle.rs::two_paste_pairing_joins_a_machine";
+  satisfies req_circle;
+}
+
+/// goway add and host add record a helper and pin its key.
+vmodel spec_register {
+  kind artifact;
+  level system_spec;
+  ref "crates/goway/src/add.rs::add";
+  verified_by "crates/goway/tests/host_add.rs::nothing_is_pinned_without_a_confirmed_fingerprint";
+  satisfies req_register;
+}
+
+/// goway run syncs the project and runs the command.
+vmodel spec_run {
+  kind artifact;
+  level system_spec;
+  ref "crates/goway/src/run.rs::run";
+  verified_by "crates/goway/tests/run_local.rs::env_files_never_reach_the_remote";
+  satisfies req_run;
+}
+
+/// The Windows installer installs and uninstalls through the journal.
+vmodel spec_setup {
+  kind artifact;
+  level system_spec;
+  ref "crates/goway-setup/src/app.rs::install";
+  verified_by "crates/goway-setup/tests/app.rs::install_then_uninstall_restores_the_machine_and_removes_the_journal";
+  satisfies req_reversible;
+}

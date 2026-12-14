@@ -1,0 +1,92 @@
+grimble = "2";
+part of goway_repo;
+
+system goway_tool;
+
+step dev.runs_installer;
+
+step dev.undoes_changes;
+
+step dev.uninstalls;
+
+step system.installs : { ok, rolled_back };
+
+step system.journals_install;
+
+step system.reverts_install : { ok };
+
+step system.undoes_changes : { ok, edited_since };
+
+/// The installer journals every change and rolls back when a step fails.
+scenario install_goway realizes dev.install_tool {
+  dev.runs_installer
+     -> system.installs => {
+      ok          => system.journals_install
+         -> end ok;
+      rolled_back => end err(failed);
+    }
+  verified_by "crates/goway-setup/tests/app.rs::a_failing_install_rolls_back_everything_it_did" for system.installs.rolled_back;
+  verified_by "crates/goway-setup/tests/app.rs::install_then_uninstall_restores_the_machine_and_removes_the_journal" for system.installs.ok;
+}
+
+/// Recorded changes are undone newest first and later edits are left alone.
+scenario undo_recorded_changes realizes dev.undo_changes {
+  dev.undoes_changes
+     -> system.undoes_changes => {
+      edited_since => end err(left_alone);
+      ok           => end ok;
+    }
+  verified_by "crates/goway/tests/changes_cmd.rs::an_edit_made_since_is_left_alone_not_overwritten" for system.undoes_changes.edited_since;
+  verified_by "crates/goway/tests/changes_cmd.rs::config_edits_are_recorded_and_undone_newest_first_to_the_exact_prior_text" for system.undoes_changes.ok;
+}
+
+/// goway uninstall reverts the install journal.
+scenario uninstall_goway realizes dev.remove_tool {
+  dev.uninstalls
+     -> system.reverts_install => {
+      ok => end ok;
+    }
+  verified_by "crates/goway/tests/install_scripts.rs::goway_uninstall_reverts_the_install_journal_exactly" for system.reverts_install.ok;
+}
+
+impl dev.runs_installer for install_goway {
+  in node setup;
+  cli = "goway-setup install";
+  verified_by "crates/goway-setup/tests/app.rs::install_then_uninstall_restores_the_machine_and_removes_the_journal";
+}
+
+impl dev.undoes_changes for undo_recorded_changes {
+  in node goway;
+  cli = "goway changes undo";
+  verified_by "crates/goway/tests/changes_cmd.rs::goway_changes_lists_and_undoes";
+}
+
+impl dev.uninstalls for uninstall_goway {
+  in node goway;
+  cli = "goway uninstall";
+  verified_by "crates/goway/tests/install_scripts.rs::goway_uninstall_reverts_the_install_journal_exactly";
+}
+
+impl system.installs for install_goway {
+  in node setup;
+  handler = "crates/goway-setup/src/app.rs::install";
+  verified_by "crates/goway-setup/tests/app.rs::install_then_uninstall_restores_the_machine_and_removes_the_journal";
+}
+
+impl system.journals_install for install_goway {
+  in node journal;
+  handler = "crates/goway-journal/src/apply.rs::apply_with";
+  verified_by "crates/goway-journal/tests/properties.rs::revert_after_apply_restores_initial_state";
+}
+
+impl system.reverts_install for uninstall_goway {
+  in node goway;
+  handler = "crates/goway/src/uninstall.rs::uninstall";
+  verified_by "crates/goway/tests/install_scripts.rs::goway_uninstall_reverts_the_install_journal_exactly";
+}
+
+impl system.undoes_changes for undo_recorded_changes {
+  in node goway;
+  handler = "crates/goway/src/changelog.rs::undo_command";
+  verified_by "crates/goway/tests/changes_cmd.rs::config_edits_are_recorded_and_undone_newest_first_to_the_exact_prior_text";
+}

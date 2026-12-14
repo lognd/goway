@@ -1,0 +1,119 @@
+grimble = "2";
+part of goway_repo;
+
+system goway_tool;
+
+step lead.admits_machine;
+
+step lead.protects_admin_key;
+
+step lead.revokes_machine;
+
+step system.admits_member : { ok, wrong_fingerprint, not_admin };
+
+step system.hashes_operation;
+
+step system.identifies_operation;
+
+step system.quotes_path;
+
+step system.restricts_key_file;
+
+step system.revokes_member : { ok };
+
+step system.writes_authority;
+
+/// An admin admits a machine by its card and fingerprint.
+scenario admit_a_machine realizes lead.admit_member {
+  lead.admits_machine
+     -> system.admits_member => {
+      not_admin         => end err(refused);
+      ok                => system.writes_authority
+         -> end ok;
+      wrong_fingerprint => end err(refused);
+    }
+  verified_by "crates/goway/src/circle.rs::admit_refuses_a_machine_that_is_not_an_admin" for system.admits_member.not_admin;
+  verified_by "crates/goway/src/circle.rs::admit_with_a_wrong_fingerprint_changes_nothing" for system.admits_member.wrong_fingerprint;
+  verified_by "crates/goway/src/circle.rs::two_paste_pairing_joins_a_machine" for system.admits_member.ok;
+}
+
+/// The administrators key file is re-protected with a quoted PowerShell script.
+scenario protect_the_admin_key realizes lead.protect_admin_key {
+  lead.protects_admin_key
+     -> system.restricts_key_file
+     -> system.quotes_path
+     -> end ok;
+  verified_by "crates/goway-journal/src/psquote.rs::every_quote_character_powershell_knows_is_doubled" for system.quotes_path.ok;
+  verified_by "crates/goway/src/access.rs::admin_keys_acl_command_applies_the_protected_sddl_to_the_file" for system.restricts_key_file.ok;
+}
+
+/// Revocation changes the roster and can be pushed to reachable helpers at once.
+scenario revoke_a_machine realizes lead.revoke_member {
+  lead.revokes_machine
+     -> system.revokes_member => {
+      ok => system.identifies_operation
+         -> system.hashes_operation
+         -> end ok;
+    }
+  verified_by "crates/goway/tests/circle_revoke_now.rs::revoke_now_pushes_to_reachable_helpers_and_records_last_seen" for system.revokes_member.ok;
+}
+
+impl lead.admits_machine for admit_a_machine {
+  in node goway;
+  cli = "goway circle admit";
+  verified_by "crates/goway/src/circle.rs::two_paste_pairing_joins_a_machine";
+}
+
+impl lead.protects_admin_key for protect_the_admin_key {
+  in node goway;
+  cli = "goway circle access";
+  verified_by "crates/goway/src/access.rs::admin_keys_acl_command_applies_the_protected_sddl_to_the_file";
+}
+
+impl lead.revokes_machine for revoke_a_machine {
+  in node goway;
+  cli = "goway circle revoke";
+  verified_by "crates/goway/tests/circle_revoke_now.rs::revoke_without_now_contacts_nobody";
+}
+
+impl system.admits_member for admit_a_machine {
+  in node goway;
+  handler = "crates/goway/src/circle.rs::admit";
+  verified_by "crates/goway/src/circle.rs::two_paste_pairing_joins_a_machine";
+}
+
+impl system.hashes_operation for revoke_a_machine {
+  in node journal;
+  handler = "crates/goway-journal/src/digest.rs::sha256_hex";
+  verified_by "crates/goway-journal/tests/contract.rs::model_system_honours_the_file_copy_and_registry_key_contract";
+}
+
+impl system.identifies_operation for revoke_a_machine {
+  in node circle;
+  handler = "crates/goway-circle/src/op.rs::id";
+  verified_by "crates/goway-circle/tests/roster.rs::revoked_key_cannot_be_readmitted";
+}
+
+impl system.quotes_path for protect_the_admin_key {
+  in node journal;
+  handler = "crates/goway-journal/src/psquote.rs::ps_quote";
+  verified_by "crates/goway-journal/src/psquote.rs::every_quote_character_powershell_knows_is_doubled";
+}
+
+impl system.restricts_key_file for protect_the_admin_key {
+  in node goway;
+  handler = "crates/goway/src/access.rs::admin_keys_acl_command";
+  verified_by "crates/goway/src/access.rs::admin_keys_acl_command_applies_the_protected_sddl_to_the_file";
+}
+
+impl system.revokes_member for revoke_a_machine {
+  in node goway;
+  handler = "crates/goway/src/circle.rs::revoke";
+  verified_by "crates/goway/tests/circle_revoke_now.rs::revoke_now_pushes_to_reachable_helpers_and_records_last_seen";
+}
+
+impl system.writes_authority for admit_a_machine {
+  in node circle;
+  handler = "crates/goway-circle/src/sshcert.rs::authority_lines";
+  verified_by "crates/goway-circle/src/sshcert.rs::an_admin_key_with_a_newline_never_reaches_authorized_keys";
+}

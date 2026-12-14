@@ -1,0 +1,33 @@
+grimble = "2";
+part of goway_repo;
+
+system goway_tool;
+
+step dev.adds_helper;
+
+step system.registers_helper : { ok, wrong_machine, unconfirmed };
+
+/// goway add registers a helper and pins its key only after confirmation.
+scenario register_a_helper realizes dev.register_helper {
+  dev.adds_helper
+     -> system.registers_helper => {
+      ok            => end ok;
+      unconfirmed   => end err(refused);
+      wrong_machine => end err(refused);
+    }
+  verified_by "crates/goway/tests/host_add.rs::host_add_refuses_a_machine_with_another_hostname" for system.registers_helper.wrong_machine;
+  verified_by "crates/goway/tests/host_add.rs::nothing_is_pinned_without_a_confirmed_fingerprint" for system.registers_helper.unconfirmed;
+  verified_by "crates/goway/tests/ssh_setup.rs::add_registers_a_new_helper_in_one_command_and_is_idempotent" for system.registers_helper.ok;
+}
+
+impl dev.adds_helper for register_a_helper {
+  in node goway;
+  cli = "goway add";
+  verified_by "crates/goway/tests/ssh_setup.rs::add_registers_a_new_helper_in_one_command_and_is_idempotent";
+}
+
+impl system.registers_helper for register_a_helper {
+  in node goway;
+  handler = "crates/goway/src/add.rs::add";
+  verified_by "crates/goway/tests/ssh_setup.rs::add_registers_a_new_helper_in_one_command_and_is_idempotent";
+}

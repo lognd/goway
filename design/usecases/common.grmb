@@ -1,0 +1,59 @@
+grimble = "2";
+part of goway_repo;
+
+/// goway, the tool that runs commands on helper machines.
+system goway_tool;
+
+system goway_tool {
+  ambient terminate {
+    verified_by "crates/goway/tests/run_local.rs::exit_code_passes_through_and_work_dir_is_removed";
+  }
+}
+
+/// The person at the main laptop.
+actor dev : human;
+
+/// The person who administers a circle of trust.
+actor lead : human;
+
+goal dev {
+  diagnose_hosts {
+    verified_by "crates/goway/tests/doctor_output.rs::one_host_with_nothing_wrong_is_one_line";
+  }
+  install_tool {
+    verified_by "crates/goway-setup/tests/app.rs::install_then_uninstall_restores_the_machine_and_removes_the_journal";
+  }
+  register_helper {
+    verified_by "crates/goway/tests/ssh_setup.rs::add_registers_a_new_helper_in_one_command_and_is_idempotent";
+  }
+  remove_tool {
+    verified_by "crates/goway/tests/install_scripts.rs::goway_uninstall_reverts_the_install_journal_exactly";
+  }
+  run_command {
+    verified_by "crates/goway/tests/run_local.rs::exit_code_passes_through_and_work_dir_is_removed";
+  }
+  see_status {
+    verified_by "crates/goway/tests/run_local.rs::status_shows_load_jobs_and_disk_and_marks_unreachable";
+  }
+  undo_changes {
+    verified_by "crates/goway/tests/changes_cmd.rs::goway_changes_lists_and_undoes";
+  }
+}
+
+goal lead {
+  admit_member {
+    verified_by "crates/goway/src/circle.rs::two_paste_pairing_joins_a_machine";
+  }
+  open_firewall {
+    verified_by "crates/goway/src/lanfw.rs::apply_runs_subnet_scoped_rules";
+  }
+  pair_over_lan {
+    verified_by "crates/goway/src/lanpair.rs::the_right_code_and_an_approving_admin_admit_the_machine_over_loopback";
+  }
+  protect_admin_key {
+    verified_by "crates/goway/src/access.rs::admin_keys_acl_command_applies_the_protected_sddl_to_the_file";
+  }
+  revoke_member {
+    verified_by "crates/goway/tests/circle_revoke_now.rs::revoke_now_pushes_to_reachable_helpers_and_records_last_seen";
+  }
+}

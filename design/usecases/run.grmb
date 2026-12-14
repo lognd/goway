@@ -1,0 +1,79 @@
+grimble = "2";
+part of goway_repo;
+
+system goway_tool;
+
+step dev.asks_status;
+
+step dev.runs_doctor;
+
+step dev.runs_on_helper;
+
+step system.assesses_hosts : { ok };
+
+step system.reports_status : { ok };
+
+step system.runs_remotely : { ok };
+
+/// goway status shows each host and marks the unreachable ones.
+scenario check_status realizes dev.see_status {
+  dev.asks_status
+     -> system.reports_status => {
+      ok => end ok;
+    }
+  verified_by "crates/goway/tests/run_local.rs::status_shows_load_jobs_and_disk_and_marks_unreachable" for system.reports_status.ok;
+}
+
+/// goway doctor reports what is wrong on each host.
+scenario run_doctor realizes dev.diagnose_hosts {
+  dev.runs_doctor
+     -> system.assesses_hosts => {
+      ok => end ok;
+    }
+  verified_by "crates/goway/tests/doctor_output.rs::one_host_with_nothing_wrong_is_one_line" for system.assesses_hosts.ok;
+}
+
+/// goway run sends the project to a helper and returns the exit code of the command.
+scenario run_remotely realizes dev.run_command {
+  dev.runs_on_helper
+     -> system.runs_remotely => {
+      ok => end ok;
+    }
+  verified_by "crates/goway/tests/run_local.rs::exit_code_passes_through_and_work_dir_is_removed" for system.runs_remotely.ok;
+}
+
+impl dev.asks_status for check_status {
+  in node goway;
+  cli = "goway status";
+  verified_by "crates/goway/tests/run_local.rs::status_shows_load_jobs_and_disk_and_marks_unreachable";
+}
+
+impl dev.runs_doctor for run_doctor {
+  in node goway;
+  cli = "goway doctor";
+  verified_by "crates/goway/tests/doctor_output.rs::problems_are_grouped_across_hosts_and_passing_checks_stay_hidden";
+}
+
+impl dev.runs_on_helper for run_remotely {
+  in node goway;
+  cli = "goway run";
+  verified_by "crates/goway/tests/run_local.rs::exit_code_passes_through_and_work_dir_is_removed";
+}
+
+impl system.assesses_hosts for run_doctor {
+  in node goway;
+  handler = "crates/goway/src/doctor.rs::assess";
+  verified_by "crates/goway/tests/doctor_output.rs::one_host_with_nothing_wrong_is_one_line";
+}
+
+impl system.reports_status for check_status {
+  in node goway;
+  handler = "crates/goway/src/status.rs::status";
+  verified_by "crates/goway/tests/run_local.rs::status_shows_load_jobs_and_disk_and_marks_unreachable";
+}
+
+impl system.runs_remotely for run_remotely {
+  in node goway;
+  handler = "crates/goway/src/run.rs::run";
+  verified_by "crates/goway/tests/run_local.rs::exit_code_passes_through_and_work_dir_is_removed";
+}

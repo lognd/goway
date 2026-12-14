@@ -1,0 +1,56 @@
+grimble = "2";
+part of goway_repo;
+
+system goway_tool;
+
+step lead.pairs_on_lan;
+
+step lead.sets_firewall;
+
+step system.handles_firewall : { ok };
+
+step system.pairs_over_lan : { ok, wrong_code };
+
+/// A one-time code pairs a machine on the local network.
+scenario pair_on_the_lan realizes lead.pair_over_lan {
+  lead.pairs_on_lan
+     -> system.pairs_over_lan => {
+      ok         => end ok;
+      wrong_code => end err(refused);
+    }
+  verified_by "crates/goway/src/lanpair.rs::a_wrong_code_changes_nothing_anywhere" for system.pairs_over_lan.wrong_code;
+  verified_by "crates/goway/src/lanpair.rs::the_right_code_and_an_approving_admin_admit_the_machine_over_loopback" for system.pairs_over_lan.ok;
+}
+
+/// Firewall rules for discovery are limited to the subnet and run only with apply.
+scenario set_firewall_rules realizes lead.open_firewall {
+  lead.sets_firewall
+     -> system.handles_firewall => {
+      ok => end ok;
+    }
+  verified_by "crates/goway/src/lanfw.rs::apply_runs_subnet_scoped_rules" for system.handles_firewall.ok;
+}
+
+impl lead.pairs_on_lan for pair_on_the_lan {
+  in node goway;
+  cli = "goway circle pair-host";
+  verified_by "crates/goway/src/lanpair.rs::the_right_code_and_an_approving_admin_admit_the_machine_over_loopback";
+}
+
+impl lead.sets_firewall for set_firewall_rules {
+  in node goway;
+  cli = "goway circle firewall";
+  verified_by "crates/goway/src/lanfw.rs::nothing_runs_without_apply";
+}
+
+impl system.handles_firewall for set_firewall_rules {
+  in node goway;
+  handler = "crates/goway/src/lanfw.rs::firewall_cli";
+  verified_by "crates/goway/src/lanfw.rs::apply_runs_subnet_scoped_rules";
+}
+
+impl system.pairs_over_lan for pair_on_the_lan {
+  in node goway;
+  handler = "crates/goway/src/lanpair.rs::pair_host_cli";
+  verified_by "crates/goway/src/lanpair.rs::the_right_code_and_an_approving_admin_admit_the_machine_over_loopback";
+}
