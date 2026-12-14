@@ -9,17 +9,18 @@ umask 077
 # Portability. On macOS (BSD userland, bash 3.2) put Homebrew's GNU tools
 # first: coreutils, findutils, gnu-sed, gnu-tar and grep ship "gnubin"
 # directories of unprefixed GNU names, flock and util-linux (setsid) their
-# own bin. Nothing here changes what runs on Linux.
+# own bin; any other bin the PATH already names keeps its place (brew/bin must
+# not jump ahead of a cargo the caller put first). Linux is unaffected.
 IS_DARWIN=0
 FDDIR=/proc/self/fd
 if [ "$(uname -s)" = Darwin ]; then
   IS_DARWIN=1
   FDDIR=/dev/fd
   # sysctl, vm_stat and perl live in system directories a caller's PATH may omit.
-  PATH="$PATH:/usr/sbin:/sbin:/usr/bin:/bin"
-  for brew in /opt/homebrew /usr/local; do
-    for d in "$brew"/opt/*/libexec/gnubin "$brew"/opt/util-linux/bin "$brew"/opt/util-linux/sbin "$brew"/opt/flock/bin "$brew/bin"; do
-      [ -d "$d" ] && PATH="$d:$PATH"
+  PATH=$PATH:/usr/sbin:/sbin:/usr/bin:/bin
+  for b in /opt/homebrew /usr/local; do
+    for d in $b/opt/*/libexec/gnubin $b/opt/util-linux/{,s}bin $b/opt/flock/bin $b/bin; do
+      [[ -d $d && ($d = *gnu* || :$PATH: != *:$d:*) ]] && PATH=$d:$PATH
     done
   done
   export PATH
