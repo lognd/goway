@@ -1,0 +1,32 @@
+kind = "evidence"
+accepts = [1]
+captured_at = "2026-12-14T18:23:52Z"
+digest = "5747dd31cf11ea1f5759e54ccce31f94a9a6f906e51e239469eea127f1dcfaa9"
+exit_code = 0
+head = "42b58e4954b8c7f918e3371e1cd7d2a47808b7f5"
+inline = '''
+   Compiling goway-journal v0.3.0 (<worktree>\crates\goway-journal)
+   Compiling goway-circle v0.3.0 (<worktree>\crates\goway-circle)
+   Compiling goway v0.3.0 (<worktree>\crates\goway)
+   Compiling goway-setup v0.3.0 (<worktree>\crates\goway-setup)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2m 17s
+\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}
+ Nextest run ID 8d8c8cf5-d060-4dab-9297-3070384fc343 with nextest profile: default
+    Starting 4 tests across 80 binaries (730 tests skipped)
+        PASS [   0.045s] goway doubleclick::tests::only_a_double_click_pauses
+        PASS [   0.025s] goway-setup doubleclick::tests::only_a_double_click_pauses
+        PASS [   0.083s] goway doubleclick::tests::the_guide_gives_the_exact_command
+        PASS [   0.036s] goway-setup doubleclick::tests::the_offered_commands_are_exact_and_parse
+\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}
+     Summary [   0.109s] 4 tests run: 4 passed, 730 skipped
+'''
+passed = true
+provider = "nextest"
+ref = "-p goway-setup -p goway -j2 -E 'test(doubleclick::tests::)'"
+size = 1066
+status = "measured"
+test_count = 3
+tests_digest = "1506cc55896ccc15b37a505ba0e04cfb39f5c7e7357127bf47b48f6a5d848c94"
+at = "2026-12-14T18:23:52Z"
+actor = "lognd"
+rev = 1
