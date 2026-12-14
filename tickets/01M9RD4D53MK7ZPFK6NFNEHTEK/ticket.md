@@ -6,11 +6,11 @@ category = "todo"
 priority = "medium"
 reporter = "lognd"
 created = "2026-12-13T19:12:33Z"
-updated = "2026-12-13T19:12:33Z"
+updated = "2026-12-14T18:23:52Z"
 
 [[acceptance]]
 text = "Given docs/circles.md, When read, Then it describes goway-setup --join as implemented"
-bound = false
+bound = true
 +++
 
 Stale header.

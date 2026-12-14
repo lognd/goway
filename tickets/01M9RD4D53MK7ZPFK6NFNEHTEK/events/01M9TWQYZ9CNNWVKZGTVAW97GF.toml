@@ -1,0 +1,12 @@
+kind = "evidence"
+accepts = [1]
+captured_at = "2026-12-14T18:23:52Z"
+digest = "63763b7df7cb76a509c33072d60a3f0cb3290e780d9032d370dae3b7b7eac999"
+head = "ef384b6de2d950829d7e71febc353aae3132cc9b"
+provider = "file"
+ref = "docs/circles.md"
+size = 33014
+status = "measured"
+at = "2026-12-14T18:23:52Z"
+actor = "lognd"
+rev = 1
