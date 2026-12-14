@@ -271,6 +271,11 @@ const ALLOW: &[Allow] = &[
         why: "scratch known_hosts of one probe run (ssh-keygen -R/-l on it); the pinned known_hosts is edited only through changelog::write_file",
     },
     Allow {
+        file: "crates/goway/src/lanfw.rs",
+        labels: &["new-netfirewallrule", "remove-netfirewallrule"],
+        why: "Windows rule commands are only printed for the person; --apply (Linux, macOS only) records a RunFix action before each command it runs",
+    },
+    Allow {
         file: "crates/goway/src/local.rs",
         labels: &["fs"],
         why: "lock and marker files of local runs (run state)",

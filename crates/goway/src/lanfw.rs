@@ -2,17 +2,20 @@
 //!
 //! By default the exact commands are only printed. `--apply` (Linux and macOS) runs them, which
 //! is the person's explicit consent; on Windows `goway-setup install --host --lan-pairing` adds
-//! journaled rules instead. Rules admit the local subnet only.
+//! journaled rules instead. Rules admit the local subnet only. `--apply` writes each command to
+//! the change log before running it (`docs/changes.md`).
 
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use goway_journal::LAN_PORT;
+use goway_journal::{ActionKind, LAN_PORT};
 
 use crate::cli::CircleFirewallArgs;
 use crate::error::{Error, Result};
+use crate::paths::Paths;
 use crate::render::Renderer;
+use crate::spawn::CommandExt as _;
 
 /// The firewall in front of this machine.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -179,18 +182,21 @@ fn detect_subnet() -> Option<String> {
     let local = crate::lanpair::lan_ip()?;
     let out = Command::new("ip")
         .args(["-o", "-4", "addr", "show"])
-        .output()
+        .output_locked()
         .ok()?;
     subnet_of(&String::from_utf8_lossy(&out.stdout), local)
 }
 
 /// Run one command, its input and output left to the terminal (sudo asks for a password there).
 fn run_command(argv: &[String]) -> std::io::Result<bool> {
-    Ok(Command::new(&argv[0]).args(&argv[1..]).status()?.success())
+    Ok(Command::new(&argv[0])
+        .args(&argv[1..])
+        .status_locked()?
+        .success())
 }
 
 /// `goway circle firewall`.
-pub fn firewall_cli(renderer: Renderer, args: &CircleFirewallArgs) -> Result<()> {
+pub fn firewall_cli(paths: &Paths, renderer: Renderer, args: &CircleFirewallArgs) -> Result<()> {
     let firewall = detect_firewall();
     let exe = std::env::current_exe().map_err(|e| Error::Usage(e.to_string()))?;
     let subnet = match &args.from {
@@ -212,6 +218,7 @@ pub fn firewall_cli(renderer: Renderer, args: &CircleFirewallArgs) -> Result<()>
         subnet.as_deref(),
         &exe,
         args,
+        &paths.config_dir,
         &mut run_command,
     )
 }
@@ -222,6 +229,7 @@ fn handle(
     subnet: Option<&str>,
     exe: &Path,
     args: &CircleFirewallArgs,
+    config_dir: &Path,
     run: &mut dyn FnMut(&[String]) -> std::io::Result<bool>,
 ) -> Result<()> {
     if *firewall == Firewall::Unknown {
@@ -254,8 +262,26 @@ fn handle(
         args.remove,
     );
     if args.apply {
+        // How to take it back, for the change log: the same command with `--remove` flipped.
+        let mut undo = String::from("goway circle firewall --apply");
+        if !args.remove {
+            undo.push_str(" --remove");
+        }
+        if let Some(net) = subnet.filter(|_| needs_subnet) {
+            undo.push_str(" --from ");
+            undo.push_str(net);
+        }
         for argv in &list {
             let line = paste_line(firewall, argv);
+            // Recorded before it runs: a change the log does not hold must not happen.
+            crate::changelog::record_action(
+                config_dir,
+                ActionKind::RunFix,
+                &line,
+                crate::changelog::LOCAL_HOST,
+                "firewall rules for LAN pairing (circle firewall --apply)",
+                Some(&undo),
+            )?;
             renderer.note(format!("running {line}"));
             if !run(argv).map_err(|e| Error::Usage(format!("cannot run {line}: {e}")))? {
                 return Err(Error::Usage(format!("failed: {line}")));
@@ -289,6 +315,16 @@ mod tests {
     }
 
     fn run(firewall: &Firewall, subnet: Option<&str>, apply: bool) -> (Result<()>, Vec<String>) {
+        let dir = tempfile::tempdir().unwrap();
+        run_in(dir.path(), firewall, subnet, apply)
+    }
+
+    fn run_in(
+        config_dir: &Path,
+        firewall: &Firewall,
+        subnet: Option<&str>,
+        apply: bool,
+    ) -> (Result<()>, Vec<String>) {
         let mut ran = Vec::new();
         let out = handle(
             Renderer::new(ColorWhen::Never),
@@ -296,6 +332,7 @@ mod tests {
             subnet,
             Path::new("/usr/bin/goway"),
             &args(apply, false),
+            config_dir,
             &mut |argv| {
                 ran.push(argv.join(" "));
                 Ok(true)
@@ -344,6 +381,29 @@ mod tests {
         let fwd = commands(&Firewall::Firewalld, "10.0.0.0/8", Path::new("g"), true);
         assert!(fwd[0][3].starts_with("--remove-rich-rule=rule"));
         assert!(fwd[0][3].contains("source address=\"10.0.0.0/8\""));
+    }
+
+    // frob:tests crates/goway/src/lanfw.rs::handle
+    #[test]
+    fn apply_is_recorded_before_it_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let (out, ran) = run_in(dir.path(), &Firewall::Ufw, Some("192.168.1.0/24"), true);
+        out.unwrap();
+        let log = std::fs::read_to_string(crate::changelog::journal_path(dir.path())).unwrap();
+        for command in &ran {
+            assert!(log.contains(command), "{log}");
+        }
+        assert!(
+            log.contains("--apply --remove --from 192.168.1.0/24"),
+            "{log}"
+        );
+
+        // A log that cannot be written stops the change.
+        let blocked = dir.path().join("a-file");
+        std::fs::write(&blocked, "").unwrap();
+        let (out, ran) = run_in(&blocked, &Firewall::Ufw, Some("192.168.1.0/24"), true);
+        assert!(out.is_err());
+        assert!(ran.is_empty(), "{ran:?}");
     }
 
     // frob:tests crates/goway/src/lanfw.rs::private_network

@@ -98,7 +98,11 @@ mod tests {
         });
         assert!(worst < Duration::from_secs(2), "a call waited {worst:?}");
     }
+}
 
+/// The source scan is plain text matching, so it runs on every system, Windows included.
+#[cfg(test)]
+mod scan_tests {
     // frob:ticket 01M43QA57XZY29C6T6SE09XD8K
     // frob:tests crates/goway/src/spawn.rs::CommandExt
     #[test]

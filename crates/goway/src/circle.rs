@@ -878,7 +878,7 @@ pub fn run(paths: &Paths, renderer: Renderer, command: &CircleCommand) -> Result
         CircleCommand::PairJoin(args) => crate::lanpair::pair_join_cli(paths, renderer, args)?,
         CircleCommand::Announce(args) => crate::lanpair::announce_cli(renderer, args)?,
         CircleCommand::Discover(args) => crate::lanpair::discover_cli(renderer, args)?,
-        CircleCommand::Firewall(args) => crate::lanfw::firewall_cli(renderer, args)?,
+        CircleCommand::Firewall(args) => crate::lanfw::firewall_cli(paths, renderer, args)?,
         CircleCommand::List(select) => {
             renderer.table(&list_rows(paths, renderer, select)?);
         }

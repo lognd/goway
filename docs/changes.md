@@ -60,6 +60,7 @@ one silently.
 | reload or restart the distro's sshd | `goway-setup install --host` |
 | run a fix command on a helper (a system package, the rustup toolchain, `loginctl enable-linger`, sshd hardening) | `goway doctor --fix`, `goway add`; the entry says to use `goway uninstall` (a pinned-tool install is the exception: `goway changes undo` takes it back) |
 | install the tools goway needs on this laptop | `goway add --lsudo` |
+| open or close the LAN pairing ports in this machine's firewall (Linux, macOS) | `goway circle firewall --apply`; the entry names the command that takes it back |
 | authorize goway's key through a Windows administrator step | `goway ssh setup --rsudo` (the elevated `goway-setup` journals its own changes on the helper too) |
 
 An action is written before it runs. When it cannot be written, it does not run.

@@ -6,6 +6,7 @@ use std::path::Path;
 use std::process::Command;
 
 use crate::render::{self, Renderer};
+use crate::spawn::CommandExt as _;
 
 /// Whether this run is a double-click: no arguments, a person at a terminal on both ends, and
 /// Explorer as the parent. `parent` is asked last because finding it costs a child process.
@@ -36,7 +37,7 @@ fn parent_process_name() -> Option<String> {
     );
     let out = Command::new(shell)
         .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-        .output()
+        .output_locked()
         .ok()?;
     let name = String::from_utf8_lossy(&out.stdout).trim().to_owned();
     tracing::debug!(parent = %name, "parent process");
