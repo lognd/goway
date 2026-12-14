@@ -1,0 +1,27 @@
+kind = "evidence"
+accepts = [1]
+captured_at = "2026-12-14T18:23:50Z"
+digest = "ee67131c62a14cd33e9eb4e902f0627e706fba6b791120e1fdb4438b0fa7c35d"
+exit_code = 0
+head = "dde097fe3f653d5f9dec5efeb6e4b11f724f6fc3"
+inline = '''
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.26s
+\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}
+ Nextest run ID e7770fba-057c-4309-a5e8-bdde590aea45 with nextest profile: default
+    Starting 3 tests across 15 binaries (171 tests skipped)
+        PASS [   0.015s] goway-setup::hostsys circle_commands_never_run_through_the_windows_goway_in_the_distro
+        PASS [   0.013s] goway-setup::hostsys goway_is_planned_into_the_distro_as_journaled_changes_only_when_missing
+        PASS [   0.030s] goway-setup::host_plan the_journaled_goway_wrapper_is_accepted_by_the_elevated_uninstall
+\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}
+     Summary [   0.030s] 3 tests run: 3 passed, 171 skipped
+'''
+passed = true
+provider = "nextest"
+ref = "-p goway-setup -j2 -E 'test(circle_commands_never_run_through_the_windows_goway_in_the_distro) | test(goway_is_planned_into_the_distro_as_journaled_changes_only_when_missing) | test(the_journaled_goway_wrapper_is_accepted_by_the_elevated_uninstall)'"
+size = 814
+status = "measured"
+test_count = 3
+tests_digest = "4e3dec58947b9b00a0a78a0383b13ebc4e3418d7a630cc2ac94a38e3bd2720a7"
+at = "2026-12-14T18:23:50Z"
+actor = "lognd"
+rev = 1
