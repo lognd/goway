@@ -1,0 +1,49 @@
+kind = "evidence"
+accepts = [1]
+captured_at = "2026-12-14T18:26:29Z"
+digest = "005e5de82bbdd6acf66046b0b742a47eb753897ec1f62603df9af2bba2f911c8"
+exit_code = 0
+head = "346d59252a1571ce1ab4e6d04fcd637667da156c"
+inline = '''
+   Compiling goway-circle v0.3.0 (<worktree>\crates\goway-circle)
+   Compiling goway v0.3.0 (<worktree>\crates\goway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 58s
+\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}
+ Nextest run ID 92c9feb4-24f4-4327-977d-33c5f44d0d9f with nextest profile: default
+    Starting 23 tests across 69 binaries (648 tests skipped)
+        PASS [   0.020s] goway lanpair::tests::a_loopback_or_opted_out_host_does_not_announce
+        PASS [   0.036s] goway lanpair::tests::a_paired_address_is_remembered_as_a_hint
+        PASS [   0.257s] goway lanpair::tests::a_machine_that_is_not_an_admin_cannot_host
+        PASS [   0.020s] goway lanpair::tests::a_taken_pairing_port_falls_back_to_a_free_one
+        PASS [   2.389s] goway lanpair::tests::a_rogue_announcer_without_the_code_gets_nothing
+        PASS [   0.016s] goway lanpair::tests::advertised_prefers_flag_then_specific_bind
+        PASS [   2.457s] goway lanpair::tests::a_wrong_code_changes_nothing_anywhere
+        PASS [   0.479s] goway lanpair::tests::an_expired_listener_admits_nobody
+        PASS [   0.016s] goway lanpair::tests::detect_lan_ip_accepts_lan_and_rejects_loopback_or_failure
+        PASS [   0.017s] goway lanpair::tests::print_qr_rejects_text_too_long_for_a_qr_code
+        PASS [   0.023s] goway lanpair::tests::print_qr_rows_are_aligned_ascii_and_print_succeeds
+        PASS [   0.039s] goway lanpair::tests::qr_ascii_encodes_a_full_card_length_text
+        PASS [   0.019s] goway lanpair::tests::qr_ascii_is_ascii_square_with_quiet_zone
+        PASS [   0.016s] goway lanpair::tests::several_announcers_are_never_picked_silently
+        PASS [   0.841s] goway lanpair::tests::the_right_code_and_an_approving_admin_admit_the_machine_over_loopback
+        PASS [   0.018s] goway-circle discover::tests::a_flood_is_bounded_and_marked_truncated
+        PASS [   0.012s] goway-circle discover::tests::a_pairing_announcement_carries_the_minimum
+        PASS [   0.075s] goway-circle discover::tests::announcing_stops_when_told
+        PASS [   0.316s] goway-circle discover::tests::listening_ends_under_constant_traffic
+        PASS [   0.013s] goway-circle discover::tests::malformed_and_hostile_packets_are_ignored
+        PASS [   0.020s] goway-circle discover::tests::only_local_source_addresses_are_accepted
+        PASS [   2.457s] goway lanpair::tests::an_admin_who_does_not_approve_changes_nothing_anywhere
+        PASS [   0.601s] goway-circle discover::tests::the_announcer_sends_a_bounded_number_and_never_replies
+\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}
+     Summary [   5.245s] 23 tests run: 23 passed, 648 skipped
+'''
+passed = true
+provider = "nextest"
+ref = "-p goway -p goway-circle -j2 -E 'test(lanpair::) | test(discover)'"
+size = 2761
+status = "measured"
+test_count = 23
+tests_digest = "59099602d5e0ea90befe2a9231d7b971baf73bdea11b389109b44969ea66ad7e"
+at = "2026-12-14T18:26:29Z"
+actor = "lognd"
+rev = 1
